@@ -2768,7 +2768,7 @@ function reportRangeEndLabel(monthIndex){
  return 'End of '+label;
 }
 
-const historicBreakdowns=['appointment','clinician','consult','locum','total'];
+const historicBreakdowns=['appointment','clinician','clinicianSubtype','consult','locum','total'];
 let historicChart2=true;
 function historicChartBreakdown(){
  const saved=readChartPreferences()['historicChart2:breakdown'];
@@ -2807,7 +2807,7 @@ const additiveControl=$('demandCombineLines');
 const breakdown=historicChartBreakdown();
 $('historicBreakdown').querySelectorAll('[data-historic-breakdown]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.historicBreakdown===breakdown)));
 const additiveLines=!historicChart2&&selectedTypes.length>1&&additiveControl?.checked===true;
-const regroup=breakdown==='clinician'||breakdown==='consult'||breakdown==='locum';
+const regroup=breakdown==='clinician'||breakdown==='clinicianSubtype'||breakdown==='consult'||breakdown==='locum';
 const activeWeekSet=new Set();
 for(const r of historicalBookingRecords()){if(includedRecord(r)){const key=periodKey(r);if(key)activeWeekSet.add(key)}}
 const reportClock=Number.isFinite(capacityCSVLatestModified)?dayView2LondonClock(new Date(Math.min(Date.now(),capacityCSVLatestModified))):null;
@@ -2820,12 +2820,13 @@ const selectedWeeks=activeWeeks.filter(w=>(!firstPeriod||w>=firstPeriod)&&(!last
 const sums=new Map(selectedWeeks.map(w=>[w,0]));
 const demandCategoryTotals=Object.fromEntries(groupUrgencyNames.map(name=>[name,new Map(selectedWeeks.map(w=>[w,0]))]));
 const selectedTypeSet=new Set(selectedTypes);
-const configuredGroups=breakdown==='clinician'?clinicianGroupNames.filter(name=>!disabledClinicianTypes.has(name)):breakdown==='consult'?[...consultCategoryNames.filter(name=>isDashboardToggleOption(name)&&!disabledConsultModes.has(name)),'Uncategorised']:['Locum','Not Locum'];
+const configuredGroups=breakdown==='clinician'?clinicianGroupNames.filter(name=>!disabledClinicianTypes.has(name)):breakdown==='clinicianSubtype'?clinicianCategoryNames.filter(name=>clinicianGroupNames.includes(clinicianGroupAssignments[name])&&!disabledClinicianTypes.has(clinicianGroupAssignments[name])):breakdown==='consult'?[...consultCategoryNames.filter(name=>isDashboardToggleOption(name)&&!disabledConsultModes.has(name)),'Uncategorised']:['Locum','Not Locum'];
 const groupedTotals=new Map(regroup?configuredGroups.map(name=>[name,new Map(selectedWeeks.map(period=>[period,0]))]):[]);
 function seriesForBooking(row){
  const appointmentType=capacityUrgencyCategory(row.slot);
  if(!selectedTypeSet.has(appointmentType))return null;
  if(breakdown==='clinician')return clinicianGroupAssignments[effectiveClinicianType(row.clinician,row.person)];
+ if(breakdown==='clinicianSubtype')return effectiveClinicianType(row.clinician,row.person);
  if(breakdown==='consult'){const saved=consultCategoryNames.includes(consultAssignments[row.slot])?consultAssignments[row.slot]:'';return saved||suggestConsultMode(row.slot)||'Uncategorised';}
  if(breakdown==='locum')return locumCategory(row);
  if(breakdown==='total')return 'Selected bookings';
@@ -3097,6 +3098,7 @@ function drawCombinedDemandChart(){
  const seriesColour=name=>{
   if(combined)return '#2678ad';
   if(breakdown==='clinician')return clinicianGroupColour(name);
+  if(breakdown==='clinicianSubtype')return clinicianTypeColour(name);
   if(breakdown==='consult')return consultModeColours[name]||'#638fac';
   if(breakdown==='locum')return name==='Locum'?'#9350bd':'#2479aa';
   return urgencyGroupColour(name);
