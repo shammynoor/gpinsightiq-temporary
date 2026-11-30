@@ -6,7 +6,7 @@
 #homePage *{box-sizing:border-box}
 @media(min-width:1450px){#dashboardShell:has(#homePage:not(.hidden)) .wrap{max-width:1570px}}
 /* Use the existing brand and existing menu destinations, only refresh appearance. */
-#dashboardShell .dashboard-header{background:#fff!important;border:1px solid #e0eaf4!important;border-radius:15px!important;box-shadow:0 3px 16px #284f700b!important;color:#152a49!important;margin-bottom:20px!important}
+#dashboardShell .dashboard-header{background:#fff!important;border:1px solid #829eb2!important;border-radius:15px!important;box-shadow:0 4px 12px #284f7026!important;color:#152a49!important;margin-bottom:20px!important}
 #dashboardShell .dashboard-header .topbar{background:transparent!important;color:#152a49!important;padding:9px 14px!important}
 #dashboardShell .dashboard-header .gp-compass-brand{gap:8px!important}
 #dashboardShell .dashboard-header .gp-compass-mark{background:transparent!important;border:0!important;width:38px!important;height:38px!important;box-shadow:none!important}
