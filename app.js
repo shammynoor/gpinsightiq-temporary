@@ -5931,7 +5931,9 @@ async function iqStart(){
    const practiceIdentity=document.createElement('div');practiceIdentity.className='iq-header-practice';
    const caption=document.createElement('span');caption.className='iq-header-practice-caption';caption.textContent='Practice';
    const practiceName=document.createElement('span');practiceName.className='iq-header-practice-name';practiceName.textContent=iqBridge.practice.name;practiceName.title=iqBridge.practice.name;
-   practiceIdentity.append(caption,practiceName);
+   const practiceIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');practiceIcon.setAttribute('viewBox','0 0 24 24');practiceIcon.setAttribute('aria-hidden','true');practiceIcon.classList.add('iq-header-practice-icon');
+   practiceIcon.innerHTML='<path d="M4 21V5h10v16M14 10h6v11M2 21h20M7 8h1M10 8h1M7 11h1M10 11h1M7 14h1M10 14h1M8 21v-4h2v4M17 13h1M17 16h1"/>';
+   practiceIdentity.append(practiceIcon,caption,practiceName);
    const strip=document.createElement('div');strip.className='iq-identity-strip';
    const actions=topbar.querySelector('.top-actions'),reportStatus=topbar.querySelector('.header-download-status');
    if(reportStatus&&actions)actions.insertBefore(reportStatus,actions.querySelector('#refreshData'));

@@ -158,3 +158,14 @@
 @media(min-width:1101px){#dashboardShell .dashboard-header{grid-template-columns:auto minmax(0,1fr);padding:7px 10px 0}#dashboardShell .dashboard-header>.dashboard-nav{justify-content:flex-end!important}#dashboardShell .dashboard-header>.iq-identity-strip{grid-column:1/-1;grid-row:2;margin:0 -10px}}
 @media(max-width:1100px){#dashboardShell .dashboard-header .iq-identity-strip{flex-wrap:wrap}#dashboardShell .dashboard-header .iq-identity-strip .top-actions{flex-wrap:wrap}}
 @media(max-width:620px){#dashboardShell .dashboard-header .iq-identity-strip{gap:5px 10px;padding:7px 10px}#dashboardShell .dashboard-header .iq-identity-strip .top-actions{flex-basis:100%;gap:8px}#dashboardShell .dashboard-header .iq-identity-strip .header-user{padding-left:0;border-left:0!important;flex-wrap:wrap}#dashboardShell .dashboard-header .iq-identity-strip .header-download-status{margin-left:auto}#dashboardShell .dashboard-header .iq-identity-strip #accountLabel{max-width:180px}}
+
+/* Compact account strip and visible refresh status. */
+#dashboardShell .dashboard-header .iq-identity-strip{padding-top:2px;padding-bottom:2px;background:#dcebf4}
+#dashboardShell .dashboard-header .iq-identity-strip .iq-header-practice{display:flex;align-items:center;gap:7px}
+#dashboardShell .dashboard-header .iq-header-practice-icon{width:16px;height:16px;flex:none;fill:none;stroke:#315e7d;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#dashboardShell .dashboard-header .iq-identity-strip .header-report-age-row{color:#49657e;font-size:12px}
+#dashboardShell .dashboard-header .iq-identity-strip #refreshData,#dashboardShell .dashboard-header .iq-identity-strip .header-account-menu summary{height:30px;min-height:30px}
+@media(min-width:1101px){#dashboardShell .dashboard-header>.dashboard-nav{align-self:center;padding-bottom:6px!important}#dashboardShell .dashboard-header .dashboard-nav>.nav-settings-menu{align-self:center}}
+@media(max-width:620px){#dashboardShell .dashboard-header .iq-identity-strip{padding-top:4px;padding-bottom:4px}}
+@media(pointer:coarse){#dashboardShell .dashboard-header .iq-identity-strip #refreshData,#dashboardShell .dashboard-header .iq-identity-strip .header-account-menu summary{min-height:44px;height:44px}}
+#dashboardShell .dashboard-header .iq-identity-strip .iq-header-practice{flex-direction:row;order:0;flex:0 1 auto}
