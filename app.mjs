@@ -1,7 +1,7 @@
 import {passwordRequirements,passwordProblem,passwordAuthError} from './password-policy.mjs?v=password-rules-v1';
 import {weekdays,canManage,parseUpload,monthlyAverages,validateConfig,formatDate} from './core.mjs';
-import {SupabaseBackend} from './backend.mjs?v=appointment-slider-start-v1';
-import {DemoBackend} from './demo.mjs?v=20261107-viewer-removal';
+import {SupabaseBackend} from './backend.mjs?v=personal-settings-v1';
+import {DemoBackend} from './demo.mjs?v=personal-settings-v1';
 import {packContribution,unpackContribution,sourceKey} from './analytics-codec.mjs';
 const $=id=>document.getElementById(id);
 let backend=null,user=null,context=null,practice=null,report=null,members=[],view='analytics',loadVersion=0,busy=false,recovery=false;
@@ -84,7 +84,8 @@ function renderAnalytics(){
  const check=()=>{if(backend!==targetBackend||user?.id!==identity||practice?.id!==selected||practice.role!==role||!currentApproved())throw Error('Practice access changed. Reopen the dashboard.');};
  const ensure=async()=>{check();const next=await targetBackend.context();check();const allowed=next.practices.find(p=>p.id===selected&&p.active&&p.status==='approved');if(!allowed||allowed.role!==role){context=next;practice=allowed||null;render();throw Error('Practice access changed.');}};
  const checked=async(action,manage=false)=>{await ensure();if(manage&&!canManage(practice))throw Error('Practice administrator required.');const value=await action();check();return value;};
- window.DarwinAnalytics={practice:{...practice},user:{id:user.id,email:user.email,name:user.user_metadata?.full_name||user.user_metadata?.name||''},manage:canManage(practice),platformAdmin:!!context?.platform_admin,ensure,
+ window.DarwinAnalytics={practice:{...practice},user:{id:user.id,email:user.email,name:user.user_metadata?.full_name||user.user_metadata?.name||'',personalSettings:user.user_metadata?.gp_insight_personal_settings||null},manage:canManage(practice),platformAdmin:!!context?.platform_admin,ensure,
+  savePersonalSettings:async settings=>{check();const updated=await targetBackend.savePersonalSettings(settings);check();user=updated;window.DarwinAnalytics.user.personalSettings=updated.user_metadata?.gp_insight_personal_settings||settings;return window.DarwinAnalytics.user.personalSettings;},
   viewerWorkspace:!context?.platform_admin,
   workspacePage:()=>{
    check();
@@ -121,7 +122,7 @@ function renderAnalytics(){
   users:()=>{check();if(!canManage(practice))throw Error('Practice administrator required.');openUsersApprovals();},
   signOut:()=>run(async()=>{await analyticsFrame?.contentWindow?.clearPracticeReportCache?.();await targetBackend.logout();user=null;context=null;practice=null;report=null;render();})
  };
- analyticsFrameKey=workspaceKey;analyticsFrame=node('iframe');analyticsFrame.title='Practice Activity, Capacity, Forecast and Workforce IQ';analyticsFrame.className='analytics-frame';analyticsFrame.src='dashboard.html?v=appointment-slider-start-v1';$('analyticsHost').replaceChildren(analyticsFrame);
+ analyticsFrameKey=workspaceKey;analyticsFrame=node('iframe');analyticsFrame.title='Practice Activity, Capacity, Forecast and Workforce IQ';analyticsFrame.className='analytics-frame';analyticsFrame.src='dashboard.html?v=header-personal-settings-v1';$('analyticsHost').replaceChildren(analyticsFrame);
 }
 function renderHome(content){
  const metrics=node('div',undefined,'metric-row');

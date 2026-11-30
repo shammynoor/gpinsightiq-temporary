@@ -3349,7 +3349,7 @@ function personalSettingsKey(){
  return account?'gp-insight-personal-settings-v1:'+encodeURIComponent(account):null;
 }
 function readPersonalSettings(){
- try{const key=personalSettingsKey();return key?JSON.parse(iqLocalStorage.getItem(key)||'{}')||{}:{}}catch{return {}}
+ try{const key=personalSettingsKey(),local=key?JSON.parse(iqLocalStorage.getItem(key)||'{}')||{}:{};const remote=iqBridge?.user?.personalSettings;return remote&&typeof remote==='object'&&!Array.isArray(remote)?{...local,...remote}:local}catch{return {}}
 }
 function renderPersonalSettings(){
  const saved=readPersonalSettings();
@@ -3366,16 +3366,19 @@ function renderPersonalSettings(){
  $('personalLogoutMinutes').value=String(dashboardIdleMinutes());
  $('personalSettingsStatus').textContent='';
 }
-function savePersonalSettings(event){
+async function savePersonalSettings(event){
  event.preventDefault();
  const key=personalSettingsKey();
  if(!key){$('personalSettingsStatus').textContent='Sign in to save your personal settings.';return;}
  try{
-  iqLocalStorage.setItem(key,JSON.stringify({...readPersonalSettings(),name:$('personalName').value.trim(),userType:$('personalUserType').value,logoutMinutes:[10,30,60,120,240].includes(Number($('personalLogoutMinutes').value))?Number($('personalLogoutMinutes').value):30}));
+  const settings={name:$('personalName').value.trim(),userType:$('personalUserType').value,logoutMinutes:[10,30,60,120,240].includes(Number($('personalLogoutMinutes').value))?Number($('personalLogoutMinutes').value):30};
+  $('personalSettingsStatus').textContent='Saving personal settings…';
+  if(iqBridge?.savePersonalSettings)await iqBridge.savePersonalSettings(settings);
+  iqLocalStorage.setItem(key,JSON.stringify(settings));
   recordDashboardActivity(true);checkDashboardInactivity();
   updateHeaderIdentity();
   $('personalSettingsStatus').textContent='Personal settings saved.';
- }catch{$('personalSettingsStatus').textContent='Unable to save personal settings in this browser.';}
+ }catch{$('personalSettingsStatus').textContent='Unable to save personal settings. Please try again.';}
 }
 
 const PRACTICE_SETTINGS_KEY='demand-iq-practice-settings-v1';
@@ -5929,8 +5932,11 @@ async function iqStart(){
    const caption=document.createElement('span');caption.className='iq-header-practice-caption';caption.textContent='Practice';
    const practiceName=document.createElement('span');practiceName.className='iq-header-practice-name';practiceName.textContent=iqBridge.practice.name;practiceName.title=iqBridge.practice.name;
    practiceIdentity.append(caption,practiceName);
-   const reportStatus=topbar.querySelector('.header-download-status');if(reportStatus)topbar.querySelector('.header-user')?.append(reportStatus);
-   topbar.insertBefore(practiceIdentity,topbar.querySelector('.top-actions'));
+   const strip=document.createElement('div');strip.className='iq-identity-strip';
+   const actions=topbar.querySelector('.top-actions'),reportStatus=topbar.querySelector('.header-download-status');
+   if(reportStatus&&actions)actions.insertBefore(reportStatus,actions.querySelector('#refreshData'));
+   strip.append(practiceIdentity);if(actions)strip.append(actions);
+   topbar.closest('.dashboard-header')?.append(strip);
   }
   isOwner=iqBridge.manage;folderAccessVerified=true;folderAccessDenied=false;authenticatedOnce=true;
   selectedFolder={id:iqBridge.practice.id,name:iqBridge.practice.name};

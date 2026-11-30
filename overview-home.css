@@ -142,3 +142,19 @@
 #homePage .iq-home-view-switch button[aria-pressed="true"]{background:#fff;color:#126a79;box-shadow:0 1px 5px #21445c26}
 #homePage .iq-home-view-switch button:focus-visible{outline:2px solid #247cab;outline-offset:2px}
 @media(max-width:480px){#homePage .iq-home-view-toolbar{justify-content:space-between}#homePage .iq-home-view-switch button{padding:7px 9px}}
+
+/* Compact practice and account strip below the main navigation. */
+#dashboardShell .dashboard-header .iq-identity-strip{display:flex;align-items:center;gap:14px;min-width:0;padding:5px 14px;background:#eaf3f9;border-top:1px solid #d8e7f1;border-radius:0 0 14px 14px;color:#315777}
+#dashboardShell .dashboard-header .iq-identity-strip .iq-header-practice{display:block;flex:none;width:auto;max-width:none;min-width:0;background:none;border:0;padding:0!important}
+#dashboardShell .dashboard-header .iq-identity-strip .iq-header-practice-caption{display:none}
+#dashboardShell .dashboard-header .iq-identity-strip .iq-header-practice-name{font-size:13px!important;white-space:normal}
+#dashboardShell .dashboard-header .iq-identity-strip .top-actions{display:flex!important;flex:1;align-items:center;gap:10px;width:auto;min-width:0;margin:0!important}
+#dashboardShell .dashboard-header .iq-identity-strip .header-user{display:flex!important;flex-direction:row;flex:0 1 auto;align-items:center;gap:8px;max-width:none;min-width:0;padding:0 0 0 14px;border-left:1px solid #c5d9e7!important;text-align:left}
+#dashboardShell .dashboard-header .iq-identity-strip #accountLabel{font-size:12px;max-width:260px}
+#dashboardShell .dashboard-header .iq-identity-strip #accessRoleLabel{font-size:12px}
+#dashboardShell .dashboard-header .iq-identity-strip .header-download-status{display:block!important;margin-left:auto;max-width:none}
+#dashboardShell .dashboard-header .iq-identity-strip #headerReportAgeRow{margin:0;white-space:nowrap}
+#dashboardShell .dashboard-header .iq-identity-strip #refreshData{display:inline-flex!important;align-items:center;justify-content:center}
+@media(min-width:1101px){#dashboardShell .dashboard-header{grid-template-columns:auto minmax(0,1fr);padding:7px 10px 0}#dashboardShell .dashboard-header>.dashboard-nav{justify-content:flex-end!important}#dashboardShell .dashboard-header>.iq-identity-strip{grid-column:1/-1;grid-row:2;margin:0 -10px}}
+@media(max-width:1100px){#dashboardShell .dashboard-header .iq-identity-strip{flex-wrap:wrap}#dashboardShell .dashboard-header .iq-identity-strip .top-actions{flex-wrap:wrap}}
+@media(max-width:620px){#dashboardShell .dashboard-header .iq-identity-strip{gap:5px 10px;padding:7px 10px}#dashboardShell .dashboard-header .iq-identity-strip .top-actions{flex-basis:100%;gap:8px}#dashboardShell .dashboard-header .iq-identity-strip .header-user{padding-left:0;border-left:0!important;flex-wrap:wrap}#dashboardShell .dashboard-header .iq-identity-strip .header-download-status{margin-left:auto}#dashboardShell .dashboard-header .iq-identity-strip #accountLabel{max-width:180px}}

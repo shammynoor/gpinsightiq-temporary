@@ -7,6 +7,7 @@ export class SupabaseBackend{
  async logout(){const {error}=await this.client.auth.signOut({scope:'local'});if(error)throw error;}
  async reset(email,redirect){const {error}=await this.client.auth.resetPasswordForEmail(email,{redirectTo:redirect});if(error)throw error;}
  async password(password){const {error}=await this.client.auth.updateUser({password});if(error)throw error;}
+ async savePersonalSettings(settings){const {data,error}=await this.client.auth.updateUser({data:{gp_insight_personal_settings:settings}});if(error)throw error;return data.user;}
  context(){return this.rpc('my_context');}
  async individualLocumTokens(practice){const data=await this.rpc('individual_locum_tokens',{p_practice:practice});return data.map(row=>row.person_token);}
  async namedClinicians(practice){const {data,error}=await this.client.from('iq_named_clinicians').select('name,user_type,locum').eq('practice_id',practice).order('name');if(error)throw error;return data;}

@@ -9,6 +9,7 @@ export class DemoBackend{
   this.datasets=new Map(this.practices.map((p,i)=>[p.id,{state:{coverage_start:'2026-09-01',coverage_end:'2026-09-30',record_count:i?900:1400,latest_request:'2026-09-30T23:59:00',updated_at:'2026-10-01T08:30:00Z'},daily:Array.from({length:30},(_,d)=>({request_date:'2026-09-'+String(d+1).padStart(2,'0'),other_enquiries:(i?2:9)+(d%5)})),imports:[{source_name:'Synthetic example data',imported_at:'2026-10-01T08:30:00Z',added:i?900:1400,skipped:0}]}]));
  }
  async user(){return this.people[this.identity];}
+ async savePersonalSettings(settings){const user=this.people[this.identity];user.user_metadata={...user.user_metadata,gp_insight_personal_settings:{...settings}};return user;}
  async logout(){}
  async context(){return {platform_admin:this.identity==='platform',practices:this.practices.flatMap(p=>{const m=this.memberships.find(m=>m.practice_id===p.id&&m.user_id===this.identity);return this.identity==='platform'?[{...p,role:'platform_admin',status:null}]:m?[{...p,role:m.role,status:m.status}]:[]})};}
  async require(practice,manage=false){const p=(await this.context()).practices.find(p=>p.id===practice);if(!p||p.status!=='approved'||(manage&&!['practice_admin','platform_admin'].includes(p.role)))throw Error('This demo account has no access to that practice.');return p;}
