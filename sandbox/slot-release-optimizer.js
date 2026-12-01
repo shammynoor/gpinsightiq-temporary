@@ -19,11 +19,12 @@ function solve(data,options,solver){
  // shortfall in one week does not prevent improvements in another.
 
  for(const [index,w]of data.weeks.entries()){
-  const priority=weighted?root.SlotReleasePriorities.forWeek(options.priorityWeights,index):null;priorityByWeek.push(priority);const worstShortfall=variable({fair:1,...(weighted?{score:priority.urgent/100}:{})},false),worstExcess=variable({excessFair:1},false);
+  // Daily urgency combines the worst and average day; weekly urgency is scored separately.
+  const priority=weighted?root.SlotReleasePriorities.forWeek(options.priorityWeights,index):null;priorityByWeek.push(priority);const activeDays=Math.max(1,(w.days||[]).filter(day=>!day.bankHoliday&&day.date>=data.today&&Number.isFinite(day.need)&&day.need>0&&validCounts(day.liveCounts)).length);const worstShortfall=variable({fair:1,...(weighted?{score:priority.dailyUrgent/200}:{})},false),worstExcess=variable({excessFair:1},false);
   const makeNeed=(base,target,kind)=>{
-   const row=constraint({min:target-base}),slack=variable({urgent:1,...(weighted&&target>0?{score:priority.urgent/(100*target)}:{})}),excessRow=constraint({max:target-base});
+   const row=constraint({min:target-base}),slack=variable({urgent:1,...(weighted&&target>0?{score:kind==='same'?priority.dailyUrgent/(200*target*activeDays):priority.weeklyUrgent/(100*target)}:{})}),excessRow=constraint({max:target-base});
    add(slack,row,1);
-   if(target>0){const fairRow=constraint({max:0});add(slack,fairRow,1);add(worstShortfall,fairRow,-target);add(worstExcess,excessRow,-target);}else{const unmeasuredExcess=variable({},false);add(unmeasuredExcess,excessRow,-1);}
+   if(target>0){if(!weighted||kind==='same'){const fairRow=constraint({max:0});add(slack,fairRow,1);add(worstShortfall,fairRow,-target);}add(worstExcess,excessRow,-target);}else{const unmeasuredExcess=variable({},false);add(unmeasuredExcess,excessRow,-1);}
    return {target,base,constraint:row,slack,excessRow,kind};
   };
   const weeklyValid=Number.isFinite(w.weekly?.need)&&w.weekly.need>=0&&validCounts(w.weekly.liveCounts);
