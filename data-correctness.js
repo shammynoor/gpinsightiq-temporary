@@ -240,7 +240,16 @@ function routineRecentForecast(observations,currentWeek){
  }};
 }
 
-const api={routineCompleteWeeks,routineRecentForecast,averageCapsuleLayout,currentPeriodNowcast,periodBounds,smoothDemandSeries,shift,monday,londonDate,dateContext,validDate,coverageFromEntries,firstAppointmentDate,weeklyAllocationDay,currentWeekForecastBounds,completeWeeks,roles,renameRole};
+// Approximate a holiday week using the fraction of its usual five weekdays
+// that are not England and Wales bank holidays. Actual practice opening is unknown.
+function routineForecastForOpenWeekdays(range,weekStart,holidayDates){
+ if(!range||!Number.isFinite(range.estimate)||range.estimate<0||!validDate(weekStart)||typeof holidayDates?.has!=='function')return null;
+ const openWeekdays=Array.from({length:5},(_,i)=>shift(weekStart,i)).filter(day=>!holidayDates.has(day)).length;
+ if(openWeekdays===5)return {...range,openWeekdays,holidayAdjusted:false};
+ return {...range,estimate:Math.ceil(range.estimate*openWeekdays/5),low:null,high:null,openWeekdays,holidayAdjusted:true};
+}
+
+const api={routineForecastForOpenWeekdays,routineCompleteWeeks,routineRecentForecast,averageCapsuleLayout,currentPeriodNowcast,periodBounds,smoothDemandSeries,shift,monday,londonDate,dateContext,validDate,coverageFromEntries,firstAppointmentDate,weeklyAllocationDay,currentWeekForecastBounds,completeWeeks,roles,renameRole};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.GPCorrectness=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
-const {routineCompleteWeeks,routineRecentForecast,shift}=require('../data-correctness.js');
+const {routineCompleteWeeks,routineRecentForecast,routineForecastForOpenWeekdays,shift}=require('../data-correctness.js');
 const current='2026-11-23';
 const weeks=counts=>counts.map((count,index)=>({weekStart:shift(current,-7*(counts.length-index)),count}));
 test('a constant seven-day history produces a stable non-seasonal forecast',()=>{
@@ -26,4 +26,15 @@ test('seven-day coverage excludes holidays and incomplete snapshots but retains 
  const counts=new Map([['2026-10-26',450],['2026-11-02',460],['2026-11-16',500]]);
  const coverage=[{start:'2026-10-26',end:'2026-11-30',asOf:'2026-11-22'}];
  assert.deepEqual(routineCompleteWeeks(weeks,counts,coverage,new Set(['2026-11-02'])),[{weekStart:'2026-10-26',count:450},{weekStart:'2026-11-09',count:0}]);
+});
+
+
+test('routine forecast scales Christmas weeks by weekdays excluding bank holidays',()=>{
+ const holidays=new Set(['2026-12-25','2026-12-28','2027-01-01']);
+ const range={estimate:400,low:350,high:450};
+ assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-14',holidays),{...range,openWeekdays:5,holidayAdjusted:false});
+ assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-21',holidays),{estimate:320,low:null,high:null,openWeekdays:4,holidayAdjusted:true});
+ assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-28',holidays),{estimate:240,low:null,high:null,openWeekdays:3,holidayAdjusted:true});
+ assert.equal(routineForecastForOpenWeekdays({...range,estimate:401},'2026-12-21',holidays).estimate,321);
+ assert.equal(routineForecastForOpenWeekdays(null,'2026-12-21',holidays),null);
 });

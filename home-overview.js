@@ -317,7 +317,8 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
   const interval=hasBand(row)?' (85% prediction interval '+integer(row.low)+' to '+integer(row.high)+')':'';
   const soFar=row.nowcast?' · '+integer(row.nowcast.rawObserved)+' bookings so far · Report: '+row.nowcast.asOfLabel:
    (i===0?' · Bookings-so-far projection unavailable; ':' · ')+(section==='routine'?'Recent-weighted, non-seasonal forecast; includes weekend bookings':'Urgent forecast');
-  const detail=section==='acute'?' recommended slots · Urgent Forecast → Predictions':' predicted'+interval+soFar;
+  const holidayNote=section==='routine'&&row.holidayAdjusted?' · Adjusted for '+row.openWeekdays+' of 5 weekdays open, excluding England and Wales bank holidays; actual practice opening may differ. Prediction interval unavailable for this week.':'';
+  const detail=section==='acute'?' recommended slots · Urgent Forecast → Predictions':' predicted'+interval+soFar+holidayNote;
   hit.append(svgElement('title',{},(i===0?'This week, ':'')+fmtLong(row.weekStart)+': '+integer(row.estimate)+detail));
   svg.append(hit);
  });
@@ -449,7 +450,7 @@ function renderCare(section,options,metrics){
  const {history,adjustedHistory,forecast,groups,bookingMap,latestCompleteWeek,today,axis,historyStart,holidayWeeks,peakForecast,coveredCapacityWeeks,viewHistory,viewAdjustedHistory,viewStart,forecastIssue}=options;
  const currentFour=adjustedHistory.slice(-4).filter((_,i)=>!holidayWeeks.has(shift(latestCompleteWeek,(i-3)*7)));
  const recentMean=currentFour.length>=2&&currentFour.every(Number.isFinite)?currentFour.reduce((a,b)=>a+b,0)/currentFour.length:null;
- const regularForecast=forecast.slice(1).filter(row=>section==='acute'||!holidayWeeks.has(row.weekStart));
+ const regularForecast=forecast.slice(1);
  const predicted=regularForecast.filter(row=>Number.isFinite(row.estimate));
  const completeForecast=predicted.length>0&&predicted.length===regularForecast.length;
  const meanForecast=completeForecast?predicted.reduce((a,b)=>a+b.estimate,0)/predicted.length:null;
@@ -766,11 +767,11 @@ function update(){
    ?firstCoveredMonday:shift(firstCoveredMonday,7);
   if(historyStart>latestCompleteWeek)throw Error('No complete appointment weeks available.');
   const historyWeeks=Math.round((isoDay(latestCompleteWeek)-isoDay(historyStart))/604800000)+1;
-  const holidayWeeks=new Set();
+  const holidayWeeks=new Set(),holidayDates=new Set();
   const urgentForecast=window.getHomeUrgentForecast?.();
   const lastForecastWeek=shift(presentMonday,4*7);
   for(let year=Number(historyStart.slice(0,4));year<=Number(shift(lastForecastWeek,6).slice(0,4));year++){
-   for(const holiday of englandWalesBankHolidays(year))holidayWeeks.add(monday(holiday));
+   for(const holiday of englandWalesBankHolidays(year)){holidayWeeks.add(monday(holiday));holidayDates.add(holiday);}
   }
   const adjustCount=createListSizeAdjuster(true);
   const weekDates=Array.from({length:historyWeeks},(_,i)=>shift(historyStart,i*7));
@@ -819,10 +820,10 @@ function update(){
     if(!predictor)forecastIssue='Recent complete seven-day history unavailable';
     projection=Array.from({length:5},(_,i)=>{
      const weekStart=shift(presentMonday,i*7);
-     const range=holidayWeeks.has(weekStart)?null:predictor?.range?.(Math.max(1,i));
+     const range=GPCorrectness.routineForecastForOpenWeekdays(predictor?.range?.(Math.max(1,i)),weekStart,holidayDates);
      return {...range,weekStart};
     });
-    const nowcast=currentCareWeek(care,date,presentMonday,slots,adjustCount,holidayWeeks,coverage,firstAppointment);
+    const nowcast=holidayWeeks.has(presentMonday)?null:currentCareWeek(care,date,presentMonday,slots,adjustCount,holidayWeeks,coverage,firstAppointment);
     if(nowcast){
      const fullWeek=predictor?.range?.(1);
      const bounds=GPCorrectness.currentWeekForecastBounds(nowcast,fullWeek);
