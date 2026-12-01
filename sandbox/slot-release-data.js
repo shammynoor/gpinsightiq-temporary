@@ -20,6 +20,22 @@ function filterOptions(){
  if(availabilityRecords.some(row=>!modes.some(item=>item.name===(consultAssignments[row.slot]||suggestConsultMode(row.slot)))))modes.push({name:'Uncategorised',colour:'#9caab4'});
  return {groups,modes,locum:[{name:'Locum',colour:'#638fac'},{name:'Not Locum',colour:'#638fac'}]};
 }
+// Historical booking dates reconstruct a comparable point in each prior week.
+// Counts represent bookings still present in the report, not later cancellations.
+function weeklyBookingPace({today,clock,availability,bookings,holidayDates,eligible}){
+ if(!clock||clock.date!==today||!Number.isFinite(clock.minute)||!Array.isArray(bookings))return null;
+ const start=GPCorrectness.monday(today),offset=Math.round((Date.parse(today+'T12:00:00Z')-Date.parse(start+'T12:00:00Z'))/86400000);
+ if(offset<0||offset>6)return null;
+ const periods=new Map();for(let i=0;i<=26;i++){const week=shift(start,-7*i);periods.set(week,{week,dates:new Set(),booked:0,timed:0,byCutoff:0});}
+ for(const row of availability){if(!row.date||row.source==='signposting')continue;const bucket=periods.get(GPCorrectness.monday(row.date));if(!bucket)continue;bucket.dates.add(row.date);if(!eligible(row)||String(row.availability||'').trim().toLowerCase()!=='booked')continue;const n=Number(row.count);if(Number.isFinite(n)&&n>0)bucket.booked+=n;}
+ for(const row of bookings){if(!row.date||row.source==='signposting'||!eligible(row))continue;const bucket=periods.get(GPCorrectness.monday(row.date)),n=Number(row.count);if(!bucket||!Number.isFinite(n)||n<=0||!/^\d{4}-\d{2}-\d{2}$/.test(row.bookedDay||'')||!Number.isFinite(row.bookedMinute)||row.bookedMinute<0||row.bookedMinute>=1440)continue;
+  bucket.timed+=n;const cutoff=shift(bucket.week,offset);if(row.bookedDay<cutoff||(row.bookedDay===cutoff&&row.bookedMinute<=clock.minute))bucket.byCutoff+=n;
+ }
+ const current=periods.get(start);if(!current||!current.booked||current.booked!==current.timed||current.byCutoff!==current.booked)return null;
+ const samples=[];for(let i=1;i<=26&&samples.length<12;i++){const bucket=periods.get(shift(start,-7*i));const dates=Array.from({length:5},(_,d)=>shift(bucket.week,d));if(dates.some(d=>holidayDates.has(d)||!bucket.dates.has(d)))continue;if(bucket.booked<=0||bucket.booked!==bucket.timed)continue;samples.push(bucket.byCutoff);}
+ if(samples.length<4)return null;samples.sort((a,b)=>a-b);const middle=Math.floor(samples.length/2),typical=samples.length%2?samples[middle]:(samples[middle-1]+samples[middle])/2;
+ return {typical,current:current.booked,samples:samples.length,asOf:clock.date,minute:clock.minute};
+}
 function buildSnapshot(filters={}){
  if(!canEditSessionBuilder()||!iqBridge?.practice?.id)throw Error('Sign in to an authorised practice administrator workspace first.');
  if(!Array.isArray(availabilityRecords)||!availabilityRecords.length)throw Error('No Slot Report is loaded for this practice.');
@@ -51,14 +67,20 @@ function buildSnapshot(filters={}){
 
  }
  const holidays=new Set(),names=new Map();for(let year=Number(start.slice(0,4))-1;year<=Number(end.slice(0,4))+1;year++){for(const day of englandWalesBankHolidays(year))holidays.add(day);for(const [day,name] of holidayNames(year))names.set(day,name);}
+ const eligiblePace=row=>{
+  if(excludedSlotTypes.has(row.slot)||appointmentCategoryFor(capacityUrgencyCategory(row.slot))!=='Weekly Urgent')return false;
+  if(filters.groups||filters.modes||filters.locum){const mappedGroup=clinicianGroupAssignments[effectiveClinicianType(row.clinician,row.person)],group=clinicianGroupNames.includes(mappedGroup)?mappedGroup:'Uncategorised';const mappedMode=consultAssignments[row.slot]||suggestConsultMode(row.slot),mode=consultCategoryNames.includes(mappedMode)?mappedMode:'Uncategorised';if((filters.groups&&!filters.groups.includes(group))||(filters.modes&&!filters.modes.includes(mode))||(filters.locum&&!filters.locum.includes(locumCategory(row))))return false;}return true;
+ };
+ const pace=weeklyBookingPace({today,clock,availability:availabilityRecords,bookings:typeof appointmentTimeRecords==='undefined'?null:appointmentTimeRecords,holidayDates:holidays,eligible:eligiblePace});
  const weeks=Array.from({length:8},(_,index)=>{
   const weekStart=shift(start,index*7),dates=Array.from({length:5},(_,d)=>shift(weekStart,d));
   const days=dates.map(date=>{const known=knownDates.has(date),prediction=forecasts?.daily?.get(date);return {date,need:Number.isFinite(prediction?.suggested)?prediction.suggested:null,bankHoliday:holidays.has(date),bankHolidayName:holidays.has(date)?(names.get(date)||'Public holiday'):null,counts:known?(byDate.get(date)||empty()):null};});
   const known=dates.filter(date=>!holidays.has(date)).every(date=>knownDates.has(date)),holiday=days.some(day=>day.bankHoliday),routineNeed=demand?.listSizeAvailable!==false&&!holiday&&Number.isFinite(demand?.demand?.routine)?demand.demand.routine:null,plannedNeed=demand?.listSizeAvailable!==false&&!holiday&&Number.isFinite(demand?.demand?.planned)?demand.demand.planned:null,weeklyNeed=forecasts?.weekly?.get(weekStart);
-  return {weekStart,days,known,candidates:candidatesByWeek.get(weekStart)||[],weekly:{need:Number.isFinite(weeklyNeed)?weeklyNeed:null,counts:known?(byWeek.get(weekStart+'|Weekly Urgent')||empty()):null},routine:{need:routineNeed,counts:known?(byWeek.get(weekStart+'|Routine')||empty()):null},planned:{need:plannedNeed,counts:known?(byWeek.get(weekStart+'|Planned')||empty()):null}};
+  return {weekStart,days,known,candidates:candidatesByWeek.get(weekStart)||[],weekly:{need:Number.isFinite(weeklyNeed)?weeklyNeed:null,counts:known?(byWeek.get(weekStart+'|Weekly Urgent')||empty()):null,pace:index===0?pace:null},routine:{need:routineNeed,counts:known?(byWeek.get(weekStart+'|Routine')||empty()):null},planned:{need:plannedNeed,counts:known?(byWeek.get(weekStart+'|Planned')||empty()):null}};
  });
  return {today,practiceName:iqBridge.practice.name||'Practice',asOf:Number.isFinite(capacityCSVLatestModified)?new Date(capacityCSVLatestModified).toISOString():null,unmapped,forecastFiltered,weeks};
 }
+window.calculateSlotReleaseWeeklyPace=weeklyBookingPace;
 window.getSlotReleaseSandboxFilterOptions=filterOptions;
 window.getSlotReleaseSandboxData=buildSnapshot;
 window.isSlotReleaseSandboxAuthorised=()=>!!(canEditSessionBuilder()&&iqBridge?.practice?.id);
