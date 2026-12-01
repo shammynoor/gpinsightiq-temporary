@@ -6225,8 +6225,9 @@ async function replaceExistingCSV(file){
     if(!entry||entry.revision!==source.revision)entry={revision:source.revision,value:await iqBridge.read(source.source_key)};
     entries.push({key:source.source_key,clinicalAt:source.clinical_at,contribution:entry.value});
    }
-   GPRollingSlots.reconcile(entries);
-   if(!confirm('Replace the historical report '+existing.source_name+'? The new file must be a complete replacement for '+bounds.first+' to '+bounds.last+'. Existing records in this report will be replaced; later weekly snapshots remain authoritative where they overlap.'))return;
+   const effectiveEntries=GPRollingSlots.reconcile(entries);
+   GPRollingSlots.validateReplacementExtension(effectiveEntries,existing.source_key,bounds);
+   if(!confirm('Replace the historical report '+existing.source_name+'? The saved report covers '+bounds.first+' to '+bounds.last+'; the new file covers '+bounds.newFirst+' to '+bounds.newLast+'. Confirm that the new file is a complete replacement. Existing records in this report will be replaced; later weekly snapshots remain authoritative where they overlap.'))return;
   }else if(kind==='slot'&&hasSlotHistory&&!existing&&[...contribution.maps[1].keys()].some(key=>JSON.parse(key)[0]<GPCorrectness.shift(GPCorrectness.londonDate(clinical),-7))){
    const entries=[];
    for(const source of iqSources.filter(row=>row.kind==='slot')){

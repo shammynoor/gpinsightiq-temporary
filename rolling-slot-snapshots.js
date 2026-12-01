@@ -65,8 +65,20 @@ function validateHistoricalReplacement(original,replacement){
  if(replacement?.kind!=='slot'||!isMap(original.maps?.[1])||!isMap(replacement.maps?.[1]))throw Error('The report cannot be checked safely.');
  const bounds=c=>{let first='',last='';for(const key of c.maps[1].keys()){const date=JSON.parse(key)[0];if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('The report has an invalid appointment date.');if(!first||date<first)first=date;if(date>last)last=date;}return [first,last]};
  const [first,last]=bounds(original),[newFirst,newLast]=bounds(replacement);
- if(!first||!newFirst||newFirst<first||newLast>last)throw Error('The replacement contains dates outside the original report. Existing reports are unchanged.');
+ if(!first||!newFirst)throw Error('The original report or replacement has no appointment dates. Existing reports are unchanged.');
  return {first,last,newFirst,newLast};
+}
+// After reconciling newer snapshots, newly extended dates must not duplicate
+// another saved report. Same-day aggregates do not identify individual slots.
+function validateReplacementExtension(entries,replacementKey,bounds){
+ const replacement=entries.find(entry=>entry.key===replacementKey);
+ if(!replacement||!isMap(replacement.contribution?.maps?.[1]))throw Error('The replacement cannot be checked safely. Existing reports are unchanged.');
+ const extended=new Set();
+ for(const key of replacement.contribution.maps[1].keys()){const date=JSON.parse(key)[0];if(date<bounds.first||date>bounds.last)extended.add(date);}
+ for(const entry of entries){if(entry.key===replacementKey||entry.contribution?.kind!=='slot')continue;
+  if(!isMap(entry.contribution.maps?.[1]))throw Error('An existing report cannot be checked safely. Existing reports are unchanged.');
+  for(const key of entry.contribution.maps[1].keys())if(extended.has(JSON.parse(key)[0]))throw Error('The extended date range overlaps another saved Slot Report. Existing reports are unchanged.');
+ }
 }
 function validateNewFullReport(report,entries){
  if(report?.kind!=='slot'||!isMap(report.maps?.[1]))throw Error('The report cannot be checked safely.');
@@ -82,5 +94,5 @@ function validateNewFullReport(report,entries){
  }
  return {first,last};
 }
-const api={reconcile,validateHistoricalReplacement,validateNewFullReport};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GPRollingSlots=api;
+const api={reconcile,validateHistoricalReplacement,validateReplacementExtension,validateNewFullReport};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GPRollingSlots=api;
 })(typeof window!=='undefined'?window:globalThis);
