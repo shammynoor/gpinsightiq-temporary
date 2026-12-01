@@ -4564,7 +4564,7 @@ function showPage(which,{historyMode='push'}={}){
  for(const [page,nav,name] of workspacePages){
   $(page).classList.toggle('hidden',pageName!==name);$(nav).classList.toggle('active',which===name);
  }
- if(which==='slotRelease'){const frame=$('slotReleaseFrame');frame.src='sandbox/slot-release-preview.html?v=clearer-suggestions-v1';}
+ if(which==='slotRelease'){const frame=$('slotReleaseFrame');frame.src='sandbox/slot-release-preview.html?v=balance-excess-v1';}
  if(which==='urgentPlanning2')window.renderUrgentPlanningCalendar?.();
  if(which==='workforceNeed')window.renderWeeklyPlanning?.();
  if(which==='workforcePlanning')window.renderWorkforcePlanning?.();
