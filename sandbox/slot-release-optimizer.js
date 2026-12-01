@@ -1,0 +1,53 @@
+(function(root){
+'use strict';
+const categories=new Set(['Planned','Routine','Weekly Urgent']);
+const statuses=new Set(['available','blocked','embargoed']);
+const validCounts=c=>c&&['booked','open','embargoed','blocked','missedEmpty'].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0);
+const pct=n=>Number.isFinite(n)?Math.max(0,Math.min(15,n)):0;
+const roundUp=n=>Math.max(0,Math.ceil(n-1e-9));
+const plusDays=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+function solve(data,options,solver){
+ if(!data||!Array.isArray(data.weeks)||!/^\d{4}-\d{2}-\d{2}$/.test(data.today||''))throw Error('Practice data is unavailable.');
+ if(options.filtered||!data.asOf||data.unmapped||data.forecastFiltered)throw Error('Optimisation requires an unfiltered report, a report timestamp and complete category and forecast settings.');
+ if(!solver?.solve)throw Error('The optimiser is unavailable.');
+ const samePct=pct(options.sameDayShortfall),weeklyPct=pct(options.weeklyShortfall),wait=Math.max(1,Math.min(8,Math.round(Number(options.routineWait)||4))),waitEnd=plusDays(data.today,7*wait);
+ const model={optimize:'same',opType:'min',constraints:{},variables:{},ints:{},binaries:{}};let seq=0;
+ const constraint=b=>{const id='c'+seq++;model.constraints[id]=b;return id},variable=(weights={},integer=true)=>{const id='x'+seq++;model.variables[id]=weights;if(integer)model.ints[id]=1;return id},add=(id,c,n)=>{if(n)model.variables[id][c]=(model.variables[id][c]||0)+n;};
+ const needByWeek=[],days=new Map(),changes=[],raw=[];
+ for(const [index,w]of data.weeks.entries()){
+  const weeklyValid=Number.isFinite(w.weekly?.need)&&w.weekly.need>=0&&validCounts(w.weekly.liveCounts);
+  let weekly=null;if(weeklyValid){const count=w.weekly.liveCounts,base=count.booked+count.open+count.embargoed,target=roundUp(w.weekly.need*(1-weeklyPct/100));weekly={target,base,constraint:constraint({min:target-base}),slack:variable({weekly:1}),index};add(weekly.slack,weekly.constraint,1);}
+  needByWeek.push(weekly);
+  for(const day of w.days||[]){if(day.bankHoliday||day.date<data.today)continue;if(!Number.isFinite(day.need)||day.need<0||!validCounts(day.liveCounts))continue;const c=day.liveCounts,base=c.booked+c.open+c.embargoed+c.blocked,target=roundUp(day.need*(1-samePct/100)),gap=Math.max(0,target-base);if(gap<=2){days.set(day.date,{gap:0,index,skipped:true});continue;}const row=constraint({min:gap}),slack=variable({same:1}),switchVar=variable({},false);model.binaries[switchVar]=1;add(slack,row,1);const upper=constraint({max:0}),lower=constraint({min:0});add(switchVar,upper,-gap);add(switchVar,lower,-3);days.set(day.date,{gap,index,constraint:row,upper,lower,slack});}
+  for(const c of w.candidates||[]){if(!c||!categories.has(c.source)||!statuses.has(c.status)||!Number.isSafeInteger(c.count)||c.count<=0||!c.date||c.date<data.today||!c.slot||!c.mode)continue;if(c.source==='Weekly Urgent'&&(!weeklyValid||c.status==='blocked'))continue;raw.push({...c,index});}
+ }
+ // Equal candidates are interchangeable, and grouping keeps the integer model compact.
+ const grouped=new Map();for(const c of raw){const key=JSON.stringify([c.index,c.date,c.slot,c.mode,c.source,c.status]);const old=grouped.get(key);if(old)old.count+=c.count;else grouped.set(key,{...c});}
+ const relevant=data.weeks.filter(w=>(w.days||[]).some(d=>d.date>=data.today&&d.date<=waitEnd));
+ const last=data.weeks.at(-1)?.days?.at(-1)?.date;
+ const routineKnown=!!last&&waitEnd<=last&&relevant.length>0&&relevant.every(w=>w.known&&w.routineOpenByDate&&typeof w.routineOpenByDate==='object');
+ let routine=null;if(routineKnown){const open=relevant.reduce((n,w)=>n+Object.entries(w.routineOpenByDate).reduce((sum,[date,count])=>sum+(date>=data.today&&date<=waitEnd&&Number.isSafeInteger(count)&&count>=0?count:0),0),0);routine={open,constraint:constraint({min:1-open}),slack:variable({routine:1})};add(routine.slack,routine.constraint,1);}
+ for(const c of grouped.values()){
+  const capacity=constraint({max:c.count}),daily=days.get(c.date),weekly=needByWeek[c.index];
+  const destinations=[];if(daily?.constraint)destinations.push('same');if(weekly&&c.source!=='Weekly Urgent')destinations.push('weekly');if(routine&&c.source==='Planned'&&c.date<=waitEnd)destinations.push('routine');
+  for(const target of destinations){const weights={conversions:1,open:c.status==='available'?1:0,routineRemoved:c.source==='Routine'?1:0,blocked:c.status==='blocked'?1:0};const id=variable(weights);add(id,capacity,1);
+   if(target==='same'){add(id,daily.constraint,1);add(id,daily.upper,1);add(id,daily.lower,1);if(c.source==='Weekly Urgent'&&weekly)add(id,weekly.constraint,-1);}
+   if(target==='weekly')add(id,weekly.constraint,1);
+   if(routine&&c.source==='Routine'&&c.status==='available'&&c.date<=waitEnd)add(id,routine.constraint,-1);
+   if(target==='routine')add(id,routine.constraint,1);
+   changes.push({id,target,...c});
+  }
+ }
+ const started=Date.now(),deadline=started+Math.min(12000,Math.max(1000,Number(options.timeLimit)||9000));let result=null;const phases=['same','weekly',...(routine?['routine']:[]),'conversions','routineRemoved','open','blocked'];
+ for(const phase of phases){if(deadline-Date.now()<20)throw Error('The optimiser reached its time limit before confirming its priorities.');model.optimize=phase;result=solver.solve(model,{timeLimit:Math.max(1,deadline-Date.now()),values:result?.values});if(!result?.feasible||!result.optimal||!result.values)throw Error('The optimiser could not confirm a complete plan within the time limit.');
+  const objective=Object.entries(model.variables).reduce((n,[id,v])=>n+(v[phase]||0)*(result.values[id]||0),0);const bound=constraint({max:Math.round(objective)+1e-7});for(const [id,v]of Object.entries(model.variables))add(id,bound,v[phase]||0);
+ }
+ const selected=[];for(const c of changes){const n=result.values[c.id]||0;if(Math.abs(n-Math.round(n))>1e-6||n<0||n>c.count)throw Error('The optimiser returned an invalid plan.');if(n>0)selected.push({...c,count:Math.round(n)});}
+ // Verify the model independently before showing any suggestion.
+ const totals=Object.fromEntries(Object.keys(model.constraints).map(id=>[id,0]));for(const [id,coeff]of Object.entries(model.variables)){const value=result.values[id]||0;if(!Number.isFinite(value)||value< -1e-6)throw Error('The optimised plan did not pass its checks.');if((model.ints[id]||model.binaries[id])&&Math.abs(value-Math.round(value))>1e-6)throw Error('The optimised plan did not pass its checks.');if(model.binaries[id]&&value>1+1e-6)throw Error('The optimised plan did not pass its checks.');for(const [row,n]of Object.entries(coeff))if(Object.hasOwn(totals,row))totals[row]+=value*n;}
+ for(const [id,row]of Object.entries(model.constraints)){const n=totals[id];if(row.min!=null&&n<row.min-1e-5||row.max!=null&&n>row.max+1e-5)throw Error('The optimised plan did not pass its checks.');}
+ const weekResults=data.weeks.map((w,index)=>{const chosen=selected.filter(c=>c.index===index),removed=chosen.filter(c=>c.source==='Routine').reduce((n,c)=>n+c.count,0),added=chosen.filter(c=>c.target==='routine').reduce((n,c)=>n+c.count,0),count=w.routine?.counts;let routineImpact=null;if((removed||added)&&validCounts(count)&&Number.isFinite(w.routine?.need)){const base=count.booked+count.open+count.embargoed+count.blocked+count.missedEmpty;routineImpact={before:Math.max(0,w.routine.need-base),after:Math.max(0,w.routine.need-base+removed-added),openRemoved:chosen.filter(c=>c.source==='Routine'&&c.status==='available').reduce((n,c)=>n+c.count,0)};}return {weekStart:w.weekStart,changes:chosen,routineImpact,same:(w.days||[]).map(d=>{const item=days.get(d.date);return {date:d.date,unavailable:!item&&!d.bankHoliday&&d.date>=data.today,remaining:item?.slack?Math.round(result.values[item.slack]||0):0,withinSmallThreshold:!!item?.skipped};}),weekly:needByWeek[index]?{remaining:Math.round(result.values[needByWeek[index].slack]||0)}:null};});
+ return {weeks:weekResults,routine:routine?{availableBefore:routine.open,shortfall:Math.round(result.values[routine.slack]||0),waitEnd}:null,solver:'HiGHS',proven:true};
+}
+root.SlotReleaseOptimizer={solve};
+})(typeof window==='undefined'?globalThis:window);
