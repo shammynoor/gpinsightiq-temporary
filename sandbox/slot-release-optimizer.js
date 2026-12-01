@@ -22,19 +22,19 @@ function solve(data,options,solver){
   for(const c of w.candidates||[]){if(!c||!categories.has(c.source)||!statuses.has(c.status)||!Number.isSafeInteger(c.count)||c.count<=0||!c.date||c.date<data.today||!c.slot||!c.mode)continue;if(c.source==='Weekly Urgent'&&(!weeklyValid||c.status==='blocked'))continue;raw.push({...c,index});}
  }
  // Equal candidates are interchangeable, and grouping keeps the integer model compact.
- const grouped=new Map();for(const c of raw){const key=JSON.stringify([c.index,c.date,c.slot,c.mode,c.source,c.status]);const old=grouped.get(key);if(old)old.count+=c.count;else grouped.set(key,{...c});}
+ const grouped=new Map();for(const c of raw){const key=JSON.stringify([c.index,c.date,c.slot,c.mode,c.source,c.status,c.routineMatch]);const old=grouped.get(key);if(old)old.count+=c.count;else grouped.set(key,{...c});}
  const relevant=data.weeks.filter(w=>(w.days||[]).some(d=>d.date>=data.today&&d.date<=waitEnd));
  const last=data.weeks.at(-1)?.days?.at(-1)?.date;
  const routineKnown=!!last&&waitEnd<=last&&relevant.length>0&&relevant.every(w=>w.known&&w.routineOpenByDate&&typeof w.routineOpenByDate==='object');
  let routine=null;if(routineKnown){const open=relevant.reduce((n,w)=>n+Object.entries(w.routineOpenByDate).reduce((sum,[date,count])=>sum+(date>=data.today&&date<=waitEnd&&Number.isSafeInteger(count)&&count>=0?count:0),0),0);routine={open,constraint:constraint({min:1-open}),slack:variable({routine:1})};add(routine.slack,routine.constraint,1);}
  for(const c of grouped.values()){
   const capacity=constraint({max:c.count}),daily=days.get(c.date),weekly=needByWeek[c.index];
-  const destinations=[];if(daily?.constraint&&c.source!=='Daily Urgent')destinations.push('same');if(weekly&&c.source!=='Weekly Urgent'&&(c.source!=='Daily Urgent'||daily?.surplusConstraint))destinations.push('weekly');if(routine&&(c.source==='Planned'||c.source==='Daily Urgent'&&daily?.surplusConstraint)&&c.date<=waitEnd)destinations.push('routine');
+  const destinations=[];if(daily?.constraint&&c.source!=='Daily Urgent')destinations.push('same');if(weekly&&c.source!=='Weekly Urgent'&&(c.source!=='Daily Urgent'||daily?.surplusConstraint))destinations.push('weekly');if(routine&&c.routineMatch!==false&&(c.source==='Planned'||c.source==='Daily Urgent'&&daily?.surplusConstraint)&&c.date<=waitEnd)destinations.push('routine');
   for(const target of destinations){const weights={conversions:1,open:c.status==='available'?1:0,routineRemoved:c.source==='Routine'?1:0,nonSurplus:target!=='same'&&c.source!=='Daily Urgent'?1:0,largestExcess:c.source==='Daily Urgent'&&target!=='same'?-(daily?.excess||0):0,blocked:c.status==='blocked'?1:0};const id=variable(weights);add(id,capacity,1);
    if(target==='same'){add(id,daily.constraint,1);add(id,daily.upper,1);add(id,daily.lower,1);if(c.source==='Weekly Urgent'&&weekly)add(id,weekly.constraint,-1);}
    if(target==='weekly')add(id,weekly.constraint,1);
    if(c.source==='Daily Urgent'&&(target==='weekly'||target==='routine'))add(id,daily.surplusConstraint,1);
-   if(routine&&c.source==='Routine'&&c.status==='available'&&c.date<=waitEnd)add(id,routine.constraint,-1);
+   if(routine&&c.routineMatch!==false&&c.source==='Routine'&&c.status==='available'&&c.date<=waitEnd)add(id,routine.constraint,-1);
    if(target==='routine')add(id,routine.constraint,1);
    changes.push({id,target,...c});
   }

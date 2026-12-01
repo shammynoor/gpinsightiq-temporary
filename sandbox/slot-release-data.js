@@ -18,7 +18,8 @@ function filterOptions(){
  const modes=typeof consultCategoryNames==='undefined'?[]:consultCategoryNames.filter(isDashboardToggleOption).map(name=>({name,colour:consultModeColours[name]||'#638fac'}));
  if(availabilityRecords.some(row=>!groups.some(item=>item.name===clinicianGroupAssignments[effectiveClinicianType(row.clinician,row.person)])))groups.push({name:'Uncategorised',colour:'#9caab4'});
  if(availabilityRecords.some(row=>!modes.some(item=>item.name===(consultAssignments[row.slot]||suggestConsultMode(row.slot)))))modes.push({name:'Uncategorised',colour:'#9caab4'});
- return {groups,modes,locum:[{name:'Locum',colour:'#638fac'},{name:'Not Locum',colour:'#638fac'}]};
+ const types=typeof clinicianCategoryNames==='undefined'?[]:clinicianCategoryNames.filter(isDashboardToggleOption).map(name=>({name}));
+ return {groups,types,modes,locum:[{name:'Locum',colour:'#638fac'},{name:'Not Locum',colour:'#638fac'}]};
 }
 // Historical booking dates reconstruct a comparable point in each prior week.
 // Counts represent bookings still present in the report, not later cancellations.
@@ -36,7 +37,7 @@ function weeklyBookingPace({today,clock,availability,bookings,holidayDates,eligi
  if(samples.length<4)return null;samples.sort((a,b)=>a-b);const middle=Math.floor(samples.length/2),typical=samples.length%2?samples[middle]:(samples[middle-1]+samples[middle])/2;
  return {typical,current:current.booked,samples:samples.length,asOf:clock.date,minute:clock.minute};
 }
-function buildSnapshot(filters={}){
+function buildSnapshot(filters={},routineScope={}){
  if(!canEditSessionBuilder()||!iqBridge?.practice?.id)throw Error('Sign in to an authorised practice administrator workspace first.');
  if(!Array.isArray(availabilityRecords)||!availabilityRecords.length)throw Error('No Slot Report is loaded for this practice.');
  const today=dayView2LondonClock().date,start=GPCorrectness.monday(today),end=shift(start,55),demand=window.getSlotReleaseSandboxDemand?.();
@@ -55,10 +56,12 @@ function buildSnapshot(filters={}){
   if((type==='Daily Urgent'&&!dailyGroups.has(appointmentType))||(type==='Weekly Urgent'&&!weeklyGroups.has(appointmentType)))forecastFiltered=true;
   if(!['Daily Urgent','Weekly Urgent','Routine','Planned'].includes(type))continue;
   const status=String(row.availability||'').trim().toLowerCase(),count=Number(row.count)||0;
+  const scoped=!!(routineScope.clinician||routineScope.mode),clinicianType=scoped&&routineScope.clinician&&typeof effectiveClinicianType==='function'?effectiveClinicianType(row.clinician,row.person):'',mappedGroup=scoped&&routineScope.clinician&&typeof clinicianGroupAssignments!=='undefined'?clinicianGroupAssignments[clinicianType]:'',group=typeof clinicianGroupNames!=='undefined'&&clinicianGroupNames.includes(mappedGroup)?mappedGroup:'Uncategorised',mappedMode=scoped&&routineScope.mode?((typeof consultAssignments!=='undefined'&&consultAssignments[row.slot])||(typeof suggestConsultMode==='function'&&suggestConsultMode(row.slot))||''):'',scopeMode=typeof consultCategoryNames!=='undefined'&&consultCategoryNames.includes(mappedMode)?mappedMode:'Uncategorised';
+  const routineMatch=(!routineScope.clinician||(routineScope.clinician.startsWith('group:')?group===routineScope.clinician.slice(6):routineScope.clinician.startsWith('type:')&&clinicianType===routineScope.clinician.slice(5)))&&(!routineScope.mode||scopeMode===routineScope.mode);
   if(!['booked','embargoed','available','blocked'].includes(status))continue;
-  if(type==='Routine'&&status==='available'&&count>0&&row.date>=today&&(row.date>today||Number.isFinite(row.minute)&&row.minute>liveClock.minute)){const weekKey=GPCorrectness.monday(row.date);if(!routineOpenByWeek.has(weekKey))routineOpenByWeek.set(weekKey,{});const dates=routineOpenByWeek.get(weekKey);dates[row.date]=(dates[row.date]||0)+count;}
+  if(routineMatch&&type==='Routine'&&status==='available'&&count>0&&row.date>=today&&(row.date>today||Number.isFinite(row.minute)&&row.minute>liveClock.minute)){const weekKey=GPCorrectness.monday(row.date);if(!routineOpenByWeek.has(weekKey))routineOpenByWeek.set(weekKey,{});const dates=routineOpenByWeek.get(weekKey);dates[row.date]=(dates[row.date]||0)+count;}
   const mode=(typeof consultAssignments!=='undefined'&&consultAssignments[row.slot])||(typeof suggestConsultMode==='function'&&suggestConsultMode(row.slot))||'';
-  if((['Routine','Planned','Daily Urgent'].includes(type)&&['available','embargoed','blocked'].includes(status)||type==='Weekly Urgent'&&['available','embargoed'].includes(status))&&count>0&&row.date>=today&&(row.date>today||Number.isFinite(row.minute)&&row.minute>liveClock.minute)&&mode&&mode!=='Uncategorised'){const weekKey=GPCorrectness.monday(row.date);if(!candidatesByWeek.has(weekKey))candidatesByWeek.set(weekKey,[]);candidatesByWeek.get(weekKey).push({date:row.date,slot:row.slot,mode,status,count,source:type});}
+  if((['Routine','Planned','Daily Urgent'].includes(type)&&['available','embargoed','blocked'].includes(status)||type==='Weekly Urgent'&&['available','embargoed'].includes(status))&&count>0&&row.date>=today&&(row.date>today||Number.isFinite(row.minute)&&row.minute>liveClock.minute)&&mode&&mode!=='Uncategorised'){const weekKey=GPCorrectness.monday(row.date);if(!candidatesByWeek.has(weekKey))candidatesByWeek.set(weekKey,[]);candidatesByWeek.get(weekKey).push({date:row.date,slot:row.slot,mode,status,count,source:type,...(scoped?{routineMatch}:{})});}
   const week=GPCorrectness.monday(row.date),target=type==='Daily Urgent'?byDate:byWeek,groupKey=type==='Daily Urgent'?row.date:week+'|'+type;
   if(!target.has(groupKey))target.set(groupKey,empty());const counts=target.get(groupKey);
   const liveTarget=type==='Daily Urgent'?liveByDate:liveByWeek;if(!liveTarget.has(groupKey))liveTarget.set(groupKey,empty());const live=liveTarget.get(groupKey);const future=row.date>today||(row.date===today&&Number.isFinite(row.minute)&&row.minute>liveClock.minute);if(status==='booked'||future)live[status==='available'?'open':status]+=count;
@@ -80,7 +83,7 @@ function buildSnapshot(filters={}){
   const known=dates.filter(date=>!holidays.has(date)).every(date=>knownDates.has(date)),holiday=days.some(day=>day.bankHoliday),routineNeed=demand?.listSizeAvailable!==false&&!holiday&&Number.isFinite(demand?.demand?.routine)?demand.demand.routine:null,plannedNeed=demand?.listSizeAvailable!==false&&!holiday&&Number.isFinite(demand?.demand?.planned)?demand.demand.planned:null,weeklyNeed=forecasts?.weekly?.get(weekStart);
   return {weekStart,days,known,routineOpenByDate:routineOpenByWeek.get(weekStart)||{},candidates:candidatesByWeek.get(weekStart)||[],weekly:{need:Number.isFinite(weeklyNeed)?weeklyNeed:null,counts:known?(byWeek.get(weekStart+'|Weekly Urgent')||empty()):null,liveCounts:known?(liveByWeek.get(weekStart+'|Weekly Urgent')||empty()):null,pace:index===0?pace:null},routine:{need:routineNeed,counts:known?(byWeek.get(weekStart+'|Routine')||empty()):null},planned:{need:plannedNeed,counts:known?(byWeek.get(weekStart+'|Planned')||empty()):null}};
  });
- return {today,practiceName:iqBridge.practice.name||'Practice',asOf:Number.isFinite(capacityCSVLatestModified)?new Date(capacityCSVLatestModified).toISOString():null,unmapped,forecastFiltered,weeks};
+ return {routineScoped:!!(routineScope.clinician||routineScope.mode),today,practiceName:iqBridge.practice.name||'Practice',asOf:Number.isFinite(capacityCSVLatestModified)?new Date(capacityCSVLatestModified).toISOString():null,unmapped,forecastFiltered,weeks};
 }
 window.calculateSlotReleaseWeeklyPace=weeklyBookingPace;
 window.getSlotReleaseSandboxFilterOptions=filterOptions;
