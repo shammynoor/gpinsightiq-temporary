@@ -1,9 +1,9 @@
 (function(root){
 'use strict';
 let engine=null;
-function initialize(highs){if(!highs||typeof highs.createModel!=='function')throw Error('The HiGHS mixed-integer solver could not initialize.');engine=highs;}
+function initialize(highs){if(!highs||typeof highs.createModel!=='function')throw Error('The HiGHS mixed-integer solver could not initialise.');engine=highs;}
 function solve(model,{timeLimit=30000,values:initial,onIncumbent}={}){
- if(!engine)throw Error('The HiGHS mixed-integer solver is not initialized.');
+ if(!engine)throw Error('The HiGHS mixed-integer solver is not initialised.');
  const names=Object.keys(model.variables),rowNames=Object.keys(model.constraints),rowIndex=new Map(rowNames.map((name,i)=>[name,i])),starts=[0],indices=[],coefficients=[];
  for(const name of names){for(const [key,value]of Object.entries(model.variables[name]))if(value&&rowIndex.has(key)){indices.push(rowIndex.get(key));coefficients.push(value);}starts.push(indices.length);}
  const infinity=engine.infinity;
