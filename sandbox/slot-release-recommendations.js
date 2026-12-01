@@ -10,9 +10,9 @@ function recommendations(week,data,filtered){
  for(const [index,day] of week.days.entries()){
   if(day.bankHoliday||(data.today&&day.date<data.today))continue;
   if(!Number.isFinite(day.need)||day.need<0||!validCounts(day.counts)){missing.push(weekdays[index]);continue;}
-  const allocated=day.counts.booked+day.counts.open+day.counts.embargoed;
+  const allocated=day.counts.booked+day.counts.open+day.counts.embargoed+day.counts.blocked;
   const gap=Math.max(0,Math.ceil(day.need-allocated));
-  if(gap)items.push(weekdays[index]+': review allocating '+gap+' more same-day urgent '+(gap===1?'slot':'slots')+'; keep same-day slots embargoed until release.');
+  if(gap)items.push(weekdays[index]+': review allocating '+gap+' more same-day urgent '+(gap===1?'slot':'slots')+'; protect the slots now and release them on the day.');
  }
  if(missing.length)items.push('Same-day forecast or slot data unavailable for '+missing.join(', ')+'.');
  const current=!!data.today&&week.days.some(day=>day.date===data.today);
