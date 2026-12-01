@@ -33,8 +33,9 @@ test('routine forecast scales Christmas weeks by weekdays excluding bank holiday
  const holidays=new Set(['2026-12-25','2026-12-28','2027-01-01']);
  const range={estimate:400,low:350,high:450};
  assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-14',holidays),{...range,openWeekdays:5,holidayAdjusted:false});
- assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-21',holidays),{estimate:320,low:null,high:null,openWeekdays:4,holidayAdjusted:true});
- assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-28',holidays),{estimate:240,low:null,high:null,openWeekdays:3,holidayAdjusted:true});
+ assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-21',holidays),{estimate:320,low:280,high:360,openWeekdays:4,holidayAdjusted:true});
+ assert.deepEqual(routineForecastForOpenWeekdays(range,'2026-12-28',holidays),{estimate:240,low:210,high:270,openWeekdays:3,holidayAdjusted:true});
  assert.equal(routineForecastForOpenWeekdays({...range,estimate:401},'2026-12-21',holidays).estimate,321);
  assert.equal(routineForecastForOpenWeekdays(null,'2026-12-21',holidays),null);
+ assert.equal(routineForecastForOpenWeekdays({...range,low:null,high:null},'2026-12-21',holidays).low,null);
 });

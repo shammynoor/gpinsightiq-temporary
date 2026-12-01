@@ -653,11 +653,30 @@ function renderHistoricalWeekday({planningOnly=false,predictions=false,capacityG
     ?days.reduce((sum,{prediction})=>sum+(prediction===null?0:Math.ceil(prediction)),Math.ceil(weekly)):null;
    return {weekStart,days,weekly,estimate};
   };
-  const current=calculateWeek(monday(today));
+  // Use complete, non-holiday weeks to estimate an indicative weekly range.
+  // Residuals use the same fitted daily and weekly models as the recommendation.
+  const residuals=[];
+  for(let week=monday(start);week<monday(today);week=shift(week,7)){
+   const days=Array.from({length:5},(_,i)=>shift(week,i));
+   if(days.some(day=>day<start||day>end||holidayDates.has(day)||!slotReportCoverage.some(range=>range.start<=day&&range.end>=day&&(!GPCorrectness.validDate(range.asOf)||day<range.asOf))))continue;
+   const fitted=calculateWeek(week).estimate;
+   if(!Number.isFinite(fitted))continue;
+   const actual=days.reduce((sum,day)=>sum+groups.reduce((n,name)=>n+forecastAdjust(day,(parts.get(day)||new Map()).get(name)||0),0),0);
+   residuals.push(actual-fitted);
+  }
+  const recentResiduals=residuals.slice(-52);
+  const calculateWeekWithRange=weekStart=>{
+   const result=calculateWeek(weekStart);
+   if(!Number.isFinite(result.estimate)||recentResiduals.length<8)return result;
+   // Fewer working days imply less total variation; holiday effects are uncertain.
+   const factor=Math.sqrt(result.days.filter(day=>!day.holiday).length/5);
+   return {...result,low:Math.max(0,Math.floor(result.estimate+Math.min(0,quantileNeeds(recentResiduals,.075))*factor)),high:Math.ceil(result.estimate+Math.max(0,quantileNeeds(recentResiduals,.925))*factor)};
+  };
+  const current=calculateWeekWithRange(monday(today));
   if(hasWeekly)weeklyAppointmentTargets.set(current.weekStart,current.weekly===null?null:Math.ceil(current.weekly));
   for(const {day,prediction} of current.days)saveTarget(day,prediction);
-  const rows=Array.from({length:14},(_,i)=>calculateWeek(shift(nextMonday,i*7)));
-  predictionSeries={groups,dailyGroups,firstHistoryDate:start,adjust:forecastAdjust,current,rows,projectWeek:calculateWeek};
+  const rows=Array.from({length:14},(_,i)=>calculateWeekWithRange(shift(nextMonday,i*7)));
+  predictionSeries={groups,dailyGroups,firstHistoryDate:start,adjust:forecastAdjust,current,rows,projectWeek:calculateWeekWithRange};
   for(const {weekStart,days,weekly,estimate} of rows){
    const tr=document.createElement('tr'),weekCell=document.createElement('th');
    weekCell.scope='row';weekCell.textContent=new Date(weekStart+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});

@@ -317,8 +317,8 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
   const interval=hasBand(row)?' (85% prediction interval '+integer(row.low)+' to '+integer(row.high)+')':'';
   const soFar=row.nowcast?' · '+integer(row.nowcast.rawObserved)+' bookings so far · Report: '+row.nowcast.asOfLabel:
    (i===0?' · Bookings-so-far projection unavailable; ':' · ')+(section==='routine'?'Recent-weighted, non-seasonal forecast; includes weekend bookings':'Urgent forecast');
-  const holidayNote=section==='routine'&&row.holidayAdjusted?' · Adjusted for '+row.openWeekdays+' of 5 weekdays open, excluding England and Wales bank holidays; actual practice opening may differ. Prediction interval unavailable for this week.':'';
-  const detail=section==='acute'?' recommended slots · Urgent Forecast → Predictions':' predicted'+interval+soFar+holidayNote;
+  const holidayNote=section==='routine'&&row.holidayAdjusted?' · Estimate and range adjusted for '+row.openWeekdays+' of 5 weekdays open, excluding England and Wales bank holidays; actual opening and holiday demand may differ.':'';
+  const detail=section==='acute'?' recommended slots'+interval+' · Indicative range based on fitted historical variation; holiday demand may differ · Urgent Forecast → Predictions':' predicted'+interval+soFar+holidayNote;
   hit.append(svgElement('title',{},(i===0?'This week, ':'')+fmtLong(row.weekStart)+': '+integer(row.estimate)+detail));
   svg.append(hit);
  });
@@ -812,7 +812,7 @@ function update(){
     if(urgentForecast)forecastByWeek.set(urgentForecast.current.weekStart,urgentForecast.current);
     projection=Array.from({length:5},(_,i)=>{
      const weekStart=shift(presentMonday,i*7);
-     return {weekStart,estimate:forecastByWeek.get(weekStart)?.estimate};
+     return {...forecastByWeek.get(weekStart),weekStart};
     });
    }else{
     const completedWeeks=GPCorrectness.routineCompleteWeeks(weekDates,adjustedCounts,coverage,holidayWeeks);
