@@ -2,8 +2,9 @@
 'use strict';
 const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday'];
 const validCounts=c=>c&&['booked','open','embargoed','blocked','missedEmpty'].every(k=>Number.isFinite(c[k])&&c[k]>=0);
-function recommendations(week,data,filtered,shortfallPercent=0,routineWaitWeeks=4,report=null){
+function recommendations(week,data,filtered,shortfallPercent=0,routineWaitWeeks=4,report=null,weeklyShortfallPercent=0){
  const tolerance=Number.isFinite(shortfallPercent)?Math.max(0,Math.min(15,shortfallPercent)):0;
+ const weeklyTolerance=Number.isFinite(weeklyShortfallPercent)?Math.max(0,Math.min(15,weeklyShortfallPercent)):0;
  if(filtered)return ['Turn on all clinician, locum and consult-mode filters to compare whole-practice capacity with the whole-practice forecasts.'];
  if(!data.asOf)return ['The Slot Report timestamp is unavailable. Refresh the report before reviewing changes.'];
  if(data.unmapped||data.forecastFiltered)return ['Some slots or urgent forecast types are not fully classified or included. Check the report and forecast settings before using the figures to change slots.'];
@@ -34,7 +35,7 @@ function recommendations(week,data,filtered,shortfallPercent=0,routineWaitWeeks=
  const current=!!data.today&&week.days.some(day=>day.date===data.today);
  if(report){report.current=current;report.weeklyUnknown=!Number.isFinite(week.weekly?.need)||week.weekly.need<0||!validCounts(week.weekly.counts);report.weeklyBlocked=!!week.weekly?.counts?.blocked;}
  if(!Number.isFinite(week.weekly?.need)||week.weekly.need<0||!validCounts(week.weekly.counts))items.push('Weekly urgent forecast or slot data unavailable; review the report before allocating.');
- else {const c=week.weekly.counts,gap=Math.max(0,Math.ceil(week.weekly.need-c.booked-c.open-c.embargoed));if(gap){if(current)items.push('Weekly urgent: this comparison uses the full-week forecast, not a remaining-demand forecast.');if(c.blocked>0)items.push('Weekly urgent: blocked slots are not counted towards this suggestion; check whether they are intended for urgent care.');propose('Weekly urgent',gap);}else if(current)items.push('Weekly urgent: allocated capacity meets the full-week forecast; check remaining demand in EMIS.');}
+ else {const c=week.weekly.counts,gap=Math.max(0,Math.ceil(week.weekly.need*(1-weeklyTolerance/100)-c.booked-c.open-c.embargoed-1e-9));if(gap){if(current)items.push('Weekly urgent: this comparison uses the full-week forecast, not a remaining-demand forecast.');if(c.blocked>0)items.push('Weekly urgent: blocked slots are not counted towards this suggestion; check whether they are intended for urgent care.');propose('Weekly urgent',gap);}else if(current)items.push('Weekly urgent: allocated capacity meets '+(weeklyTolerance?'the adjusted target':'the full-week forecast')+'; check remaining demand in EMIS.');}
  const routine=week.routine?.counts,wait=Number.isFinite(routineWaitWeeks)?Math.max(1,Math.min(8,Math.round(routineWaitWeeks))):4;
  const endDate=new Date((data.today||'')+'T12:00:00Z');
  const end=Number.isFinite(endDate.getTime())?new Date(endDate.getTime()+wait*7*86400000).toISOString().slice(0,10):null;
@@ -56,9 +57,9 @@ function recommendations(week,data,filtered,shortfallPercent=0,routineWaitWeeks=
  if(!items.length)items.push('No shortfall identified in the available forecast and slot data.');
  return items;
 }
-function review(week,data,filtered,shortfallPercent=0,routineWaitWeeks=4){
+function review(week,data,filtered,shortfallPercent=0,routineWaitWeeks=4,weeklyShortfallPercent=0){
  const report={changes:[],unmet:[],missing:[],openMoved:0};
- const original=recommendations(week,data,filtered,shortfallPercent,routineWaitWeeks,report);
+ const original=recommendations(week,data,filtered,shortfallPercent,routineWaitWeeks,report,weeklyShortfallPercent);
  if(filtered||!data.asOf||data.unmapped||data.forecastFiltered)return {notice:original.join(' '),sections:[],details:[]};
  const groupFor=target=>target==='Weekly urgent'?'weekly':target==='Routine if needed'?'routine':'same';
  const groups={same:{parts:[],notes:[]},weekly:{parts:[],notes:[]},routine:{parts:[],notes:[]}};
