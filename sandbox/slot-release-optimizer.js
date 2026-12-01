@@ -39,7 +39,16 @@ function solve(data,options,solver){
  }
  // Equal candidates are interchangeable, and grouping keeps the integer model compact.
  const grouped=new Map();for(const c of raw){const key=JSON.stringify([c.index,c.date,c.slot,c.mode,c.source,c.status,c.routineMatch]);const old=grouped.get(key);if(old)old.count+=c.count;else grouped.set(key,{...c});}
- const plannedCandidatesByWeek=new Map();for(const item of grouped.values())if(item.source==='Planned')plannedCandidatesByWeek.set(item.index,(plannedCandidatesByWeek.get(item.index)||0)+item.count);
+ const plannedCandidatesByWeek=new Map(),urgentCandidatesByDay=new Map(),weeklyCandidatesByWeek=new Map();for(const item of grouped.values()){if(item.source==='Planned')plannedCandidatesByWeek.set(item.index,(plannedCandidatesByWeek.get(item.index)||0)+item.count);if(item.source==='Daily Urgent'&&item.routineMatch!==false&&days.has(item.date))urgentCandidatesByDay.set(item.date,(urgentCandidatesByDay.get(item.date)||0)+item.count);if(item.source==='Weekly Urgent'&&item.routineMatch!==false)weeklyCandidatesByWeek.set(item.index,(weeklyCandidatesByWeek.get(item.index)||0)+item.count);}
+ // Limit the share of eligible urgent slots moved to routine by its weight.
+ // A higher-priority urgent source contributes only surplus above its adjusted target.
+ // Round down so very small weights can produce no conversion.
+ const routineSourceLimits=new Map();if(weighted)for(const [index,priority] of priorityByWeek.entries()){
+  let dailyEligible=0;for(const [date,count] of urgentCandidatesByDay){const day=days.get(date);if(day.index===index)dailyEligible+=priority.routine<priority.dailyUrgent?Math.min(count,Math.max(0,day.base-day.target)):count;}
+  const weekly=needByWeek[index],weeklyCount=weeklyCandidatesByWeek.get(index)||0,weeklyEligible=priority.routine<priority.weeklyUrgent?(weekly?Math.min(weeklyCount,Math.max(0,weekly.base-weekly.target)):0):weeklyCount;
+  routineSourceLimits.set(index+'|Daily Urgent',constraint({max:Math.floor(dailyEligible*priority.routine/100+1e-9)}));
+  routineSourceLimits.set(index+'|Weekly Urgent',constraint({max:Math.floor(weeklyEligible*priority.routine/100+1e-9)}));
+ }
  const relevant=data.weeks.filter(w=>(w.days||[]).some(d=>d.date>=data.today&&d.date<=waitEnd));
  const last=data.weeks.at(-1)?.days?.at(-1)?.date;
  const routineKnown=!!last&&waitEnd<=last&&relevant.length>0&&relevant.every(w=>w.known&&w.routineOpenByDate&&typeof w.routineOpenByDate==='object');
@@ -56,6 +65,7 @@ function solve(data,options,solver){
    if(weekRoutine&&target==='routine'){add(id,weekRoutine.constraint,1);add(id,weekRoutine.inflowLimit,1);}
    if(routine&&c.routineMatch!==false&&c.source==='Routine'&&c.status==='available'&&c.date<=waitEnd){add(id,routine.constraint,-1);if(!weighted)add(id,routine.inflowLimit,-1);}
    if(routine&&target==='routine'&&c.date<=waitEnd){add(id,routine.constraint,1);if(!weighted)add(id,routine.inflowLimit,1);}
+   if(weighted&&target==='routine'){const sourceLimit=routineSourceLimits.get(c.index+'|'+c.source);if(sourceLimit)add(id,sourceLimit,1);}
    changes.push({id,target,...c});
   }
  }
