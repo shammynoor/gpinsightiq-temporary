@@ -1,6 +1,6 @@
 (function(root){
 'use strict';
-const categories=new Set(['Planned','Routine','Weekly Urgent']);
+const categories=new Set(['Planned','Routine','Weekly Urgent','Daily Urgent']);
 const statuses=new Set(['available','blocked','embargoed']);
 const validCounts=c=>c&&['booked','open','embargoed','blocked','missedEmpty'].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0);
 const pct=n=>Number.isFinite(n)?Math.max(0,Math.min(15,n)):0;
@@ -18,7 +18,7 @@ function solve(data,options,solver){
   const weeklyValid=Number.isFinite(w.weekly?.need)&&w.weekly.need>=0&&validCounts(w.weekly.liveCounts);
   let weekly=null;if(weeklyValid){const count=w.weekly.liveCounts,base=count.booked+count.open+count.embargoed,target=roundUp(w.weekly.need*(1-weeklyPct/100));weekly={target,base,constraint:constraint({min:target-base}),slack:variable({weekly:1}),index};add(weekly.slack,weekly.constraint,1);}
   needByWeek.push(weekly);
-  for(const day of w.days||[]){if(day.bankHoliday||day.date<data.today)continue;if(!Number.isFinite(day.need)||day.need<0||!validCounts(day.liveCounts))continue;const c=day.liveCounts,base=c.booked+c.open+c.embargoed+c.blocked,target=roundUp(day.need*(1-samePct/100)),gap=Math.max(0,target-base);if(gap<=2){days.set(day.date,{gap:0,index,skipped:true});continue;}const row=constraint({min:gap}),slack=variable({same:1}),switchVar=variable({},false);model.binaries[switchVar]=1;add(slack,row,1);const upper=constraint({max:0}),lower=constraint({min:0});add(switchVar,upper,-gap);add(switchVar,lower,-3);days.set(day.date,{gap,index,constraint:row,upper,lower,slack});}
+  for(const day of w.days||[]){if(day.bankHoliday||day.date<data.today)continue;if(!Number.isFinite(day.need)||day.need<0||!validCounts(day.liveCounts))continue;const c=day.liveCounts,base=c.booked+c.open+c.embargoed+c.blocked,target=roundUp(day.need*(1-samePct/100)),gap=Math.max(0,target-base),surplusConstraint=constraint({max:Math.max(0,base-target)});if(gap<=2){days.set(day.date,{gap:0,index,skipped:true,surplusConstraint});continue;}const row=constraint({min:gap}),slack=variable({same:1}),switchVar=variable({},false);model.binaries[switchVar]=1;add(slack,row,1);const upper=constraint({max:0}),lower=constraint({min:0});add(switchVar,upper,-gap);add(switchVar,lower,-3);days.set(day.date,{gap,index,constraint:row,upper,lower,slack,surplusConstraint});}
   for(const c of w.candidates||[]){if(!c||!categories.has(c.source)||!statuses.has(c.status)||!Number.isSafeInteger(c.count)||c.count<=0||!c.date||c.date<data.today||!c.slot||!c.mode)continue;if(c.source==='Weekly Urgent'&&(!weeklyValid||c.status==='blocked'))continue;raw.push({...c,index});}
  }
  // Equal candidates are interchangeable, and grouping keeps the integer model compact.
@@ -29,16 +29,17 @@ function solve(data,options,solver){
  let routine=null;if(routineKnown){const open=relevant.reduce((n,w)=>n+Object.entries(w.routineOpenByDate).reduce((sum,[date,count])=>sum+(date>=data.today&&date<=waitEnd&&Number.isSafeInteger(count)&&count>=0?count:0),0),0);routine={open,constraint:constraint({min:1-open}),slack:variable({routine:1})};add(routine.slack,routine.constraint,1);}
  for(const c of grouped.values()){
   const capacity=constraint({max:c.count}),daily=days.get(c.date),weekly=needByWeek[c.index];
-  const destinations=[];if(daily?.constraint)destinations.push('same');if(weekly&&c.source!=='Weekly Urgent')destinations.push('weekly');if(routine&&c.source==='Planned'&&c.date<=waitEnd)destinations.push('routine');
-  for(const target of destinations){const weights={conversions:1,open:c.status==='available'?1:0,routineRemoved:c.source==='Routine'?1:0,blocked:c.status==='blocked'?1:0};const id=variable(weights);add(id,capacity,1);
+  const destinations=[];if(daily?.constraint&&c.source!=='Daily Urgent')destinations.push('same');if(weekly&&c.source!=='Weekly Urgent'&&(c.source!=='Daily Urgent'||daily?.surplusConstraint))destinations.push('weekly');if(routine&&(c.source==='Planned'||c.source==='Daily Urgent'&&daily?.surplusConstraint)&&c.date<=waitEnd)destinations.push('routine');
+  for(const target of destinations){const weights={conversions:1,open:c.status==='available'?1:0,routineRemoved:c.source==='Routine'?1:0,nonSurplus:target!=='same'&&c.source!=='Daily Urgent'?1:0,blocked:c.status==='blocked'?1:0};const id=variable(weights);add(id,capacity,1);
    if(target==='same'){add(id,daily.constraint,1);add(id,daily.upper,1);add(id,daily.lower,1);if(c.source==='Weekly Urgent'&&weekly)add(id,weekly.constraint,-1);}
    if(target==='weekly')add(id,weekly.constraint,1);
+   if(c.source==='Daily Urgent'&&(target==='weekly'||target==='routine'))add(id,daily.surplusConstraint,1);
    if(routine&&c.source==='Routine'&&c.status==='available'&&c.date<=waitEnd)add(id,routine.constraint,-1);
    if(target==='routine')add(id,routine.constraint,1);
    changes.push({id,target,...c});
   }
  }
- const started=Date.now(),deadline=started+Math.min(12000,Math.max(1000,Number(options.timeLimit)||9000));let result=null;const phases=['same','weekly',...(routine?['routine']:[]),'conversions','routineRemoved','open','blocked'];
+ const started=Date.now(),deadline=started+Math.min(12000,Math.max(1000,Number(options.timeLimit)||9000));let result=null;const phases=['same','weekly',...(routine?['routine']:[]),'conversions','routineRemoved','nonSurplus','open','blocked'];
  for(const phase of phases){if(deadline-Date.now()<20)throw Error('The optimiser reached its time limit before confirming its priorities.');model.optimize=phase;result=solver.solve(model,{timeLimit:Math.max(1,deadline-Date.now()),values:result?.values});if(!result?.feasible||!result.optimal||!result.values)throw Error('The optimiser could not confirm a complete plan within the time limit.');
   const objective=Object.entries(model.variables).reduce((n,[id,v])=>n+(v[phase]||0)*(result.values[id]||0),0);const bound=constraint({max:Math.round(objective)+1e-7});for(const [id,v]of Object.entries(model.variables))add(id,bound,v[phase]||0);
  }
