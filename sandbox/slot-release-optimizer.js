@@ -43,7 +43,7 @@ function solve(data,options,solver){
  for(const c of grouped.values()){
   const capacity=constraint({max:c.count}),daily=days.get(c.date),weekly=needByWeek[c.index];
   const destinations=[];if(daily?.upper&&c.source!=='Daily Urgent')destinations.push('same');if(weekly&&c.source!=='Weekly Urgent'&&(c.source!=='Daily Urgent'||daily))destinations.push('weekly');if(routine&&c.routineMatch!==false&&(c.source==='Planned'||c.source==='Daily Urgent'&&daily)&&c.date<=waitEnd)destinations.push('routine');
-  for(const target of destinations){const weights={conversions:1,open:c.status==='available'?1:0,routineRemoved:c.source==='Routine'?1:0,plannedRemoved:c.source==='Planned'?1:0,nonSurplus:target!=='same'&&c.source!=='Daily Urgent'?1:0,largestExcess:c.source==='Daily Urgent'&&target!=='same'?-(daily?.excess||0):0,blocked:c.status==='blocked'?1:0};const id=variable(weights);add(id,capacity,1);
+  for(const target of destinations){const weights={conversions:1,open:c.status==='available'?1:0,routineRemoved:c.source==='Routine'?1:0,urgentRemoved:c.source==='Daily Urgent'||c.source==='Weekly Urgent'?1:0,plannedRemoved:c.source==='Planned'?1:0,nonSurplus:target!=='same'&&c.source!=='Daily Urgent'?1:0,largestExcess:c.source==='Daily Urgent'&&target!=='same'?-(daily?.excess||0):0,blocked:c.status==='blocked'?1:0};const id=variable(weights);add(id,capacity,1);
    if(target==='same'){add(id,daily.constraint,1);add(id,daily.excessRow,1);add(id,daily.upper,1);add(id,daily.lower,1);if(c.source==='Weekly Urgent'&&weekly){add(id,weekly.constraint,-1);add(id,weekly.excessRow,-1);add(id,weekly.inflowLimit,-1);}}
    if(target==='weekly'){add(id,weekly.constraint,1);add(id,weekly.excessRow,1);add(id,weekly.inflowLimit,1);}
    if(c.source==='Daily Urgent'&&(target==='weekly'||target==='routine')){add(id,daily.constraint,-1);add(id,daily.excessRow,-1);}
@@ -52,7 +52,7 @@ function solve(data,options,solver){
    changes.push({id,target,...c});
   }
  }
- const started=Date.now(),deadline=started+Math.min(12000,Math.max(1000,Number(options.timeLimit)||9000));let result=null;const phases=['fair','urgent','excessFair',...(routine?['routine']:[]),'plannedRemoved','conversions','routineRemoved','nonSurplus','largestExcess','open','blocked'];
+ const started=Date.now(),deadline=started+Math.min(12000,Math.max(1000,Number(options.timeLimit)||9000));let result=null;const phases=['fair','urgent',...(routine?['routine']:[]),'routineRemoved','urgentRemoved','excessFair','conversions','plannedRemoved','nonSurplus','largestExcess','open','blocked'];
  for(const phase of phases){if(deadline-Date.now()<20)throw Error('The optimiser reached its time limit before confirming its priorities.');model.optimize=phase;result=solver.solve(model,{timeLimit:Math.max(1,deadline-Date.now()),values:result?.values});if(!result?.feasible||!result.optimal||!result.values)throw Error('The optimiser could not confirm a complete plan within the time limit.');
   const objective=Object.entries(model.variables).reduce((n,[id,v])=>n+(v[phase]||0)*(result.values[id]||0),0);const bound=constraint({max:(phase==='fair'||phase==='excessFair'?objective:Math.round(objective))+1e-7});for(const [id,v]of Object.entries(model.variables))add(id,bound,v[phase]||0);
  }
