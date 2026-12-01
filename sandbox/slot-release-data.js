@@ -41,7 +41,7 @@ function buildSnapshot(filters={}){
   const status=String(row.availability||'').trim().toLowerCase(),count=Number(row.count)||0;
   if(!['booked','embargoed','available','blocked'].includes(status))continue;
   const mode=(typeof consultAssignments!=='undefined'&&consultAssignments[row.slot])||(typeof suggestConsultMode==='function'&&suggestConsultMode(row.slot))||'';
-  if(type==='Routine'&&['available','embargoed','blocked'].includes(status)&&count>0&&row.date>=today&&(row.date>today||Number.isFinite(row.minute)&&row.minute>liveClock.minute)&&mode&&mode!=='Uncategorised'){const weekKey=GPCorrectness.monday(row.date);if(!candidatesByWeek.has(weekKey))candidatesByWeek.set(weekKey,[]);candidatesByWeek.get(weekKey).push({date:row.date,slot:row.slot,mode,status,count});}
+  if(['Routine','Planned'].includes(type)&&['available','embargoed','blocked'].includes(status)&&count>0&&row.date>=today&&(row.date>today||Number.isFinite(row.minute)&&row.minute>liveClock.minute)&&mode&&mode!=='Uncategorised'){const weekKey=GPCorrectness.monday(row.date);if(!candidatesByWeek.has(weekKey))candidatesByWeek.set(weekKey,[]);candidatesByWeek.get(weekKey).push({date:row.date,slot:row.slot,mode,status,count,source:type});}
   const week=GPCorrectness.monday(row.date),target=type==='Daily Urgent'?byDate:byWeek,groupKey=type==='Daily Urgent'?row.date:week+'|'+type;
   if(!target.has(groupKey))target.set(groupKey,empty());const counts=target.get(groupKey);
   if(status==='available'){
