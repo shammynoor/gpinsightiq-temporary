@@ -11,16 +11,18 @@ function recommendations(week,data,filtered,shortfallPercent=0,routineWaitWeeks=
  const items=[],missing=[];
  const pool=(week.candidates||[]).filter(c=>c&&Number.isSafeInteger(c.count)&&c.count>0&&c.date>=data.today&&typeof c.mode==='string'&&c.mode&&typeof c.slot==='string'&&c.slot).map(c=>({...c,remaining:c.count}));
  let routineOpenMoved=0,plannedOpenMoved=0;
+ const wc=week.weekly?.counts;let weeklySpare=validCounts(wc)&&Number.isFinite(week.weekly?.need)?Math.max(0,Math.floor(wc.booked+wc.open+wc.embargoed-week.weekly.need*(1-weeklyTolerance/100)+1e-9)):0;
  function propose(target,gap,date,options={}){
   if(!gap)return;
   let left=gap;const proposals=[];
   // Hold back open slots until other unbooked options have been considered.
-  const choices=pool.filter(c=>c.remaining>0&&(!date||c.date===date)&&(!options.plannedOnly||c.source==='Planned')&&(!options.end||c.date<=options.end)).sort((a,b)=>(a.source==='Planned'?0:1)-(b.source==='Planned'?0:1)||(a.status==='available')-(b.status==='available')||a.date.localeCompare(b.date)||a.slot.localeCompare(b.slot));
-  if(date&&Math.min(gap,choices.reduce((sum,c)=>sum+c.remaining,0))<=2){if(report)report.unmet.push({target,count:gap});return;}
-  for(const c of choices){if(!left)break;const n=Math.min(left,c.remaining);c.remaining-=n;left-=n;if(c.status==='available'){if(c.source==='Planned')plannedOpenMoved+=n;else routineOpenMoved+=n;}if(report)report.changes.push({target,date:c.date,slot:c.slot,mode:c.mode,status:c.status,count:n,source:c.source||'Routine',optional:!!options.optional});const day=new Date(c.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});proposals.push(n+' '+c.slot+' ('+(c.source==='Planned'?'planned care':'routine')+', '+c.mode+', '+day+', '+(c.status==='available'?'currently open':c.status)+')');}
+  const choices=pool.filter(c=>c.remaining>0&&(!date||c.date===date)&&(!options.plannedOnly||c.source==='Planned')&&(!options.end||c.date<=options.end)&&(c.source!=='Weekly Urgent'||!!date&&weeklySpare>0)).sort((a,b)=>(a.source==='Planned'?0:a.source==='Weekly Urgent'?1:2)-(b.source==='Planned'?0:b.source==='Weekly Urgent'?1:2)||(a.status==='available')-(b.status==='available')||a.date.localeCompare(b.date)||a.slot.localeCompare(b.slot));
+  const ordinary=choices.filter(c=>c.source!=='Weekly Urgent').reduce((n,c)=>n+c.remaining,0),weeklyChoices=choices.filter(c=>c.source==='Weekly Urgent').reduce((n,c)=>n+c.remaining,0),possible=ordinary+Math.min(weeklySpare,weeklyChoices);
+  if(date&&Math.min(gap,possible)<=2){if(report)report.unmet.push({target,count:gap,smallOrNone:true});return;}
+  for(const c of choices){if(!left)break;const n=Math.min(left,c.remaining,c.source==='Weekly Urgent'?weeklySpare:Infinity);if(!n)continue;c.remaining-=n;left-=n;if(c.source==='Weekly Urgent')weeklySpare-=n;if(c.status==='available'){if(c.source==='Planned')plannedOpenMoved+=n;else if(c.source!=='Weekly Urgent')routineOpenMoved+=n;}if(report)report.changes.push({target,date:c.date,slot:c.slot,mode:c.mode,status:c.status,count:n,source:c.source||'Routine',optional:!!options.optional});const day=new Date(c.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});proposals.push(n+' '+c.slot+' ('+(c.source==='Planned'?'planned care':c.source==='Weekly Urgent'?'weekly urgent':'routine')+', '+c.mode+', '+day+', '+(c.status==='available'?'currently open':c.status)+')');}
   if(proposals.length)items.push(target+': review converting '+proposals.join('; ')+'. Check the effect on planned and routine capacity and clinician suitability; keep consult mode unchanged.');
   if(report&&left&&!options.optional)report.unmet.push({target,count:left});
-  if(left&&!options.optional)items.push(target+': '+left+' more '+(left===1?'slot is':'slots are')+' needed; no further unbooked planned or routine slots with a recorded consult mode were identified'+(date?' on this day':' this week')+'. Review other capacity in EMIS.');
+  if(left&&!options.optional)items.push(target+': '+left+' more '+(left===1?'slot is':'slots are')+' needed; no further unbooked candidates with a recorded consult mode were identified'+(date?' on this day':' this week')+'.');
  }
 
  for(const [index,day] of week.days.entries()){
@@ -64,8 +66,8 @@ function review(week,data,filtered,shortfallPercent=0,routineWaitWeeks=4,weeklyS
  const groupFor=target=>target==='Weekly urgent'?'weekly':target==='Routine if needed'?'routine':'same';
  const groups={same:{parts:[],notes:[]},weekly:{parts:[],notes:[]},routine:{parts:[],notes:[]}};
  const totals=new Map();for(const c of report.changes){const key=JSON.stringify([c.target,c.source,c.optional]);totals.set(key,(totals.get(key)||0)+c.count);}
- for(const [key,n] of totals){const [target,source,optional]=JSON.parse(key),label=source==='Planned'?'planned care':'routine';groups[groupFor(target)].parts.push((optional?'If needed, consider converting ':'Review converting ')+n+' '+label+' '+(n===1?'slot':'slots')+' to '+target.replace(' if needed',''));}
- for(const entry of report.unmet)groups[groupFor(entry.target)].parts.push(entry.target+' needs '+entry.count+' more; review other capacity');
+ for(const [key,n] of totals){const [target,source,optional]=JSON.parse(key),label=source==='Planned'?'planned care':source==='Weekly Urgent'?'weekly urgent':'routine';groups[groupFor(target)].parts.push((optional?'If needed, consider converting ':'Review converting ')+n+' '+label+' '+(n===1?'slot':'slots')+' to '+target.replace(' if needed',''));}
+ for(const entry of report.unmet)groups[groupFor(entry.target)].parts.push(entry.target+' needs '+entry.count+' more; '+(entry.smallOrNone?'no conversion of at least three slots identified':'no further unbooked candidates identified'));
  if(report.missing.length)groups.same.notes.push('Data unavailable for '+report.missing.join(', '));
  if(report.weeklyUnknown)groups.weekly.notes.push('Forecast or slot data unavailable');
  if(report.current&&(report.changes.some(c=>c.target==='Weekly urgent')||report.unmet.some(x=>x.target==='Weekly urgent')))groups.weekly.notes.push('Uses the full-week forecast');
@@ -77,7 +79,7 @@ function review(week,data,filtered,shortfallPercent=0,routineWaitWeeks=4,weeklyS
  for(const [key,g] of [['same',groups.same],['weekly',groups.weekly],['routine',groups.routine]]){const count=report.changes.filter(c=>groupFor(c.target)===key&&c.source==='Planned'&&c.status==='available').reduce((n,c)=>n+c.count,0);if(count)g.notes.push(count+' currently open planned care '+(count===1?'slot is':'slots are')+' included');}
  const sections=[['Same-day urgent',groups.same],['Weekly urgent',groups.weekly],['Routine',groups.routine]].map(([label,g])=>({label,text:[...g.parts,...g.notes].join('; ')+(g.parts.length||g.notes.length?'.':'No recommendation.')}));
  const grouped=new Map();for(const c of report.changes){const key=JSON.stringify([c.target,c.source,c.date,c.slot,c.mode,c.status]);const old=grouped.get(key);if(old)old.count+=c.count;else grouped.set(key,{...c});}
- const details=[...grouped.values()].map(c=>{const date=new Date(c.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});return c.target+': '+c.count+' × '+c.slot+' ('+(c.source==='Planned'?'planned care':'routine')+')'+' · '+c.mode+' · '+date+' · '+(c.status==='available'?'currently open':c.status);});
+ const details=[...grouped.values()].map(c=>{const date=new Date(c.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});return c.target+': '+c.count+' × '+c.slot+' ('+(c.source==='Planned'?'planned care':c.source==='Weekly Urgent'?'weekly urgent':'routine')+')'+' · '+c.mode+' · '+date+' · '+(c.status==='available'?'currently open':c.status);});
  return {sections,details};
 }
 root.SlotReleaseRecommendations={recommendations,review};
