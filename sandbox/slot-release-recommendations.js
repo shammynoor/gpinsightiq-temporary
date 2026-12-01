@@ -2,7 +2,8 @@
 'use strict';
 const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday'];
 const validCounts=c=>c&&['booked','open','embargoed','blocked','missedEmpty'].every(k=>Number.isFinite(c[k])&&c[k]>=0);
-function recommendations(week,data,filtered){
+function recommendations(week,data,filtered,shortfallPercent=0){
+ const tolerance=Number.isFinite(shortfallPercent)?Math.max(0,Math.min(15,shortfallPercent)):0;
  if(filtered)return ['Turn on all clinician, locum and consult-mode filters to compare whole-practice capacity with the whole-practice forecasts.'];
  if(!data.asOf)return ['The Slot Report timestamp is unavailable. Refresh the report before reviewing changes.'];
  if(data.unmapped||data.forecastFiltered)return ['Some slots or urgent forecast types are not fully classified or included. Check the report and forecast settings before using the figures to change slots.'];
@@ -11,7 +12,7 @@ function recommendations(week,data,filtered){
   if(day.bankHoliday||(data.today&&day.date<data.today))continue;
   if(!Number.isFinite(day.need)||day.need<0||!validCounts(day.counts)){missing.push(weekdays[index]);continue;}
   const allocated=day.counts.booked+day.counts.open+day.counts.embargoed+day.counts.blocked;
-  const gap=Math.max(0,Math.ceil(day.need-allocated));
+  const gap=Math.max(0,Math.ceil(day.need*(1-tolerance/100)-allocated-1e-9));
   if(gap)items.push(weekdays[index]+': review allocating '+gap+' more same-day urgent '+(gap===1?'slot':'slots')+'; protect the slots now and release them on the day.');
  }
  if(missing.length)items.push('Same-day forecast or slot data unavailable for '+missing.join(', ')+'.');
