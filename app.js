@@ -4566,7 +4566,7 @@ function showPage(which,{historyMode='push'}={}){
   $(page).classList.toggle('hidden',pageName!==name);$(nav).classList.toggle('active',which===name);
  }
  if(which==='slotRelease'){const frame=$('slotReleaseFrame');frame.src='sandbox/slot-release-preview.html?v=remove-simulator-v1';}
- if(which==='slotReleaseBeta'){const frame=$('slotReleaseBetaFrame');frame.src='sandbox/slot-release-beta.html?v=flexi-beta-v1';}
+ if(which==='slotReleaseBeta'){const frame=$('slotReleaseBetaFrame');frame.src='sandbox/slot-release-beta.html?v=flexi-bank-v2';}
  if(which==='urgentPlanning2')window.renderUrgentPlanningCalendar?.();
  if(which==='workforceNeed')window.renderWeeklyPlanning?.();
  if(which==='workforcePlanning')window.renderWorkforcePlanning?.();

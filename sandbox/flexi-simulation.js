@@ -2,29 +2,36 @@
 'use strict';
 const shift=(day,n)=>new Date(Date.parse(day+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
 const monday=day=>shift(day,-((new Date(day+'T12:00:00Z').getUTCDay()+6)%7));
-const counts=(booked,open,embargoed=0)=>({booked,open,embargoed,blocked:0,missedEmpty:0,bookedExtra:0});
+const counts=(booked,open,converted)=>({booked,open,embargoed:converted,blocked:0,missedEmpty:0,bookedExtra:0});
 function generate(today,scale=1){
  const first=monday(today),round=x=>Math.round(x*scale);
- return Array.from({length:8},(_,i)=>{
-  const weekStart=shift(first,7*i),progress=7-i;
-  const days=Array.from({length:5},(_,d)=>({date:shift(weekStart,d),need:round([42,37,36,34,29][d]),counts:counts(round(Math.max(0,progress*2-d)),0,round([23,21,20,20,17][d]))}));
-  return {weekStart,days,weekly:{need:round(85),counts:counts(round(progress*4),0,round(28))},routine:{need:round(150),counts:counts(round(progress*10),round(9))},planned:{need:round(105),counts:counts(round(progress*7),round(14))},flex:round(45+i*19)};
- });
+ return Array.from({length:8},(_,index)=>({weekStart:shift(first,7*index),bank:round(550),days:Array.from({length:5},(_,d)=>({date:shift(first,7*index+d),need:round([42,37,36,34,29][d])})),weeklyNeed:round(85),routineNeed:round(150),plannedCapacity:round(105)}));
 }
 function allocate(week,index,weights,settings){
- const total=week.flex, available=entry=>entry.counts.booked+entry.counts.open+entry.counts.embargoed;
- const days=week.days.filter(d=>d.date>=settings.today),dailyNeed=days.reduce((n,d)=>n+Math.max(0,Math.ceil(d.need*(1-settings.sameShortfall/100))-available(d)),0);
- const weeklyNeed=Math.max(0,Math.ceil(week.weekly.need*(1-settings.weeklyShortfall/100))-available(week.weekly));
- const plannedNeed=Math.max(0,week.planned.need-available(week.planned));
- const routineNeed=Math.max(0,week.routine.need-available(week.routine));
- const proximity=[1,.85,.7,.55,.42,.32,.23,.15][index];
- let left=total;
- // Reserves are advisory allocations of the same pool, never separate capacity.
- const urgent=Math.min(left,Math.ceil((dailyNeed+weeklyNeed)*proximity));left-=urgent;
- const planned=Math.min(left,Math.ceil(plannedNeed*(.45+.5*proximity)));left-=planned;
- const routineEligible=index<settings.routineWait;
- const routine=routineEligible?Math.min(left,routineNeed,Math.floor(total*weights.routine/100*proximity*(settings.routineFraction??1))):0;left-=routine;
- return {total,urgent,planned,routine,unallocated:left,dailyNeed,weeklyNeed,plannedNeed,routineNeed,routineEligible,weights};
+ const proximity=Math.max(0,1-index/8),urgentProgress=[1,.78,.58,.4,.26,.16,.09,.04][index]??0;
+ let bank=week.bank;
+ const take=n=>{const result=Math.min(bank,Math.max(0,Math.round(n)));bank-=result;return result};
+ // Planned care is a real allocation, made as follow-ups are arranged, not a reserve.
+ const plannedTotal=take(week.plannedCapacity*(.2+.7*proximity));
+ const plannedBooked=Math.floor(plannedTotal*.8);
+ const planned={need:null,counts:counts(plannedBooked,plannedTotal-plannedBooked,0)};
+ // A slot transferred out of the bank appears once in its destination bar.
+ const days=week.days.map(day=>{
+  const target=Math.ceil(day.need*(1-(settings.sameShortfall||0)/100));
+  const total=take(target*urgentProgress);
+  const booked=day.date===settings.today?Math.floor(total*.35):0;
+  return {...day,counts:counts(booked,0,total-booked)};
+ });
+ const weeklyTarget=Math.ceil(week.weeklyNeed*(1-(settings.weeklyShortfall||0)/100));
+ const weeklyTotal=take(weeklyTarget*urgentProgress),weeklyBooked=Math.floor(weeklyTotal*proximity*.4);
+ const weekly={need:week.weeklyNeed,counts:counts(weeklyBooked,0,weeklyTotal-weeklyBooked)};
+ // Priority affects how early routine opens; the current-week target is filled when possible.
+ const routineEligible=index<settings.routineWait&&weights.routine>0;
+ const routineProgress=routineEligible?Math.pow(proximity,1.6-1.1*weights.routine/100)*(settings.routineFraction??1):0;
+ const routineTotal=take(week.routineNeed*routineProgress),routineBooked=Math.floor(routineTotal*proximity*.7);
+ const routine={need:week.routineNeed,counts:counts(routineBooked,routineTotal-routineBooked,0)};
+ const dailyTotal=days.reduce((n,d)=>n+d.counts.booked+d.counts.embargoed,0);
+ return {days,weekly,routine,planned,bankInitial:week.bank,unallocated:bank,dailyTotal,weeklyTotal,routineTotal,plannedTotal,routineEligible};
 }
 root.FlexiSimulation={generate,allocate,shift,monday};
 })(typeof window==='undefined'?globalThis:window);
