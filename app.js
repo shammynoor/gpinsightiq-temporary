@@ -99,7 +99,7 @@ function headerReportAge(timestamp,now=Date.now()){
  if(!Number.isFinite(timestamp)||Number.isNaN(new Date(timestamp).getTime()))return {text:'',stale:false};
  const elapsed=Math.max(0,now-timestamp),minutes=Math.floor(elapsed/60000),hours=Math.floor(minutes/60);
  const unit=(n,name)=>n+' '+name+(n===1?'':'s');
- return {text:'EMIS refresh '+(elapsed<7200000?unit(hours,'hour')+' '+unit(minutes%60,'minute'):unit(hours,'hour'))+' ago',stale:elapsed>7200000};
+ return {text:'EMIS refresh '+(elapsed>=36*3600000?unit(Math.floor(hours/24),'day'):elapsed<7200000?unit(hours,'hour')+' '+unit(minutes%60,'minute'):unit(hours,'hour'))+' ago',stale:elapsed>7200000};
 }
 function updateHeaderReportAge(timestamp,now=Date.now()){
  const age=$('headerReportAge'),row=$('headerReportAgeRow'),reminder=$('headerEmisReminder');
