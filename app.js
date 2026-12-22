@@ -3619,6 +3619,7 @@ $('practiceTab-users').addEventListener('click',()=>selectPracticeSettingsTab('u
 $('practiceTab-list').addEventListener('click',()=>selectPracticeSettingsTab('list'));
 $('practiceTab-reports').addEventListener('click',()=>selectPracticeSettingsTab('reports'));
 $('practiceUsersRefresh').addEventListener('click',()=>void renderPracticeUsers());
+$('practiceUsersManage').addEventListener('click',()=>iqBridge.users());
 
 function renderPracticeSettings(){
  const input=$('practiceNameInput');if(!input)return;
@@ -6049,10 +6050,69 @@ function showFolderPicker(){
 async function logoutDashboard(){await iqBridge?.signOut();}
 function returnToMicrosoftSignIn(){void logoutDashboard();}
 async function renderPracticeUsers(){
- const status=$('practiceUsersStatus');if(!status)return;
- status.replaceChildren(document.createTextNode('Invitations, approvals and suspensions are managed in Users & approvals. '));
- const button=document.createElement('button');button.type='button';button.textContent='Manage users & approvals';button.style.width='auto';button.onclick=()=>iqBridge.users();status.append(button);
- const body=$('practiceUsersBody');if(body)body.replaceChildren();
+ if(!isOwner||practiceUsersLoading)return;
+ const body=$('practiceUsersBody'),status=$('practiceUsersStatus'),refresh=$('practiceUsersRefresh');
+ practiceUsersLoading=true;
+ refresh.disabled=true;
+ status.textContent='Loading practice users…';
+ try{
+  const members=await iqBridge.listPracticeMembers();
+  const roleLabels={practice_admin:'Practice administrator',data_updater:'Data Updater',viewer:'Viewer'};
+  const accessLabels={approved:'Approved',pending:'Pending approval',suspended:'Suspended'};
+  const rows=document.createDocumentFragment();
+  for(const member of members){
+   const row=document.createElement('tr');
+   const email=row.insertCell(),role=row.insertCell(),access=row.insertCell(),actions=row.insertCell();
+   email.textContent=member.email;
+   role.textContent=roleLabels[member.role]||member.role;
+   access.textContent=accessLabels[member.status]||member.status;
+   rows.append(row);
+   if(member.user_id===iqBridge.user.id||member.status!=='approved'||!['viewer','data_updater'].includes(member.role))continue;
+
+   const select=document.createElement('select');
+   select.setAttribute('aria-label','Role for '+member.email);
+   for(const value of ['viewer','data_updater']){
+    select.add(new Option(roleLabels[value],value));
+   }
+   let savedRole=member.role;
+   select.value=savedRole;
+   role.replaceChildren(select);
+
+   const save=document.createElement('button');
+   save.type='button';save.className='secondary';save.style.width='auto';
+   save.textContent='Save role';
+   save.setAttribute('aria-label','Save role for '+member.email);
+   const updateButton=()=>{save.disabled=select.value===savedRole;};
+   updateButton();
+   select.addEventListener('change',updateButton);
+   save.onclick=async()=>{
+    if(practiceUsersLoading||select.value===savedRole)return;
+    const nextRole=select.value;
+    practiceUsersLoading=true;
+    refresh.disabled=select.disabled=save.disabled=true;
+    status.textContent='Saving role for '+member.email+'…';
+    try{
+     await iqBridge.setMemberDataRole(member.user_id,nextRole);
+     savedRole=nextRole;
+     status.textContent=member.email+' now has '+roleLabels[savedRole]+' access.';
+    }catch(error){
+     status.textContent='Could not save the role for '+member.email+'. '+error.message;
+    }finally{
+     select.disabled=refresh.disabled=false;
+     practiceUsersLoading=false;
+     updateButton();
+    }
+   };
+   actions.append(save);
+  }
+  body.replaceChildren(rows);
+  status.textContent=members.length?'':'No users have accepted an invitation yet.';
+ }catch(error){
+  status.textContent='Could not load practice users. '+error.message;
+ }finally{
+  practiceUsersLoading=false;
+  refresh.disabled=false;
+ }
 }
 async function removePracticeUser(){iqBridge.users();}
 async function loadFolder(force=true){

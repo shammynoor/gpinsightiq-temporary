@@ -124,10 +124,19 @@ function renderAnalytics(){
   rapidSummary:()=>checked(async()=>{const data=await targetBackend.report(selected);return data.state?{months:monthlyAverages(data.state,data.daily),total:data.daily.reduce((n,r)=>n+Number(r.other_enquiries),0),records:data.state.record_count}:null;}),
   rapidDate:()=>report?.state?.latest_request?formatDate(report.state.latest_request+'Z'):null,
   importRapid:file=>checked(()=>prepareUpload(file),'reports'),
+  listPracticeMembers:async()=>{
+   const current=await checked(()=>targetBackend.members(selected),true);
+   members=current;
+   return current;
+  },
+  setMemberDataRole:async(memberId,newRole)=>{
+   await checked(()=>targetBackend.setDataRole(selected,memberId,newRole),true);
+   members=members.map(member=>member.user_id===memberId?{...member,role:newRole}:member);
+  },
   users:()=>{check();if(!canManage(practice))throw Error('Practice administrator required.');openUsersApprovals();},
   signOut:()=>run(async()=>{await analyticsFrame?.contentWindow?.clearPracticeReportCache?.();await targetBackend.logout();user=null;context=null;practice=null;report=null;render();})
  };
- analyticsFrameKey=workspaceKey;analyticsFrame=node('iframe');analyticsFrame.title='Practice Activity, Capacity, Forecast and Workforce IQ';analyticsFrame.className='analytics-frame';analyticsFrame.src='dashboard.html?v=data-updater-v1';$('analyticsHost').replaceChildren(analyticsFrame);
+ analyticsFrameKey=workspaceKey;analyticsFrame=node('iframe');analyticsFrame.title='Practice Activity, Capacity, Forecast and Workforce IQ';analyticsFrame.className='analytics-frame';analyticsFrame.src='dashboard.html?v=practice-user-roles-v1';$('analyticsHost').replaceChildren(analyticsFrame);
 }
 function renderHome(content){
  const metrics=node('div',undefined,'metric-row');
