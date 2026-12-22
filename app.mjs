@@ -1,7 +1,7 @@
 import {passwordRequirements,passwordProblem,passwordAuthError} from './password-policy.mjs?v=password-rules-v1';
-import {weekdays,canManage,parseUpload,monthlyAverages,validateConfig,formatDate} from './core.mjs';
-import {SupabaseBackend} from './backend.mjs?v=personal-settings-v1';
-import {DemoBackend} from './demo.mjs?v=personal-settings-v1';
+import {weekdays,canManage,canUpdateReports,parseUpload,monthlyAverages,validateConfig,formatDate} from './core.mjs?v=data-updater-v1';
+import {SupabaseBackend} from './backend.mjs?v=data-updater-v1';
+import {DemoBackend} from './demo.mjs?v=data-updater-v1';
 import {packContribution,unpackContribution,sourceKey} from './analytics-codec.mjs';
 const $=id=>document.getElementById(id);
 let backend=null,user=null,context=null,practice=null,report=null,members=[],view='analytics',loadVersion=0,busy=false,recovery=false;
@@ -29,7 +29,7 @@ function updateShell(){
  if(viewerWorkspace)view='analytics';
  if(!user||recovery)return;
  $('demoBar').hidden=!backend.demo;$('accountEmail').textContent=user.email;
- $('accountRole').textContent=context?.platform_admin?'Platform administrator':practice?.role==='practice_admin'?'Practice administrator':'Practice user';
+ $('accountRole').textContent=context?.platform_admin?'Platform administrator':practice?.role==='practice_admin'?'Practice administrator':practice?.role==='data_updater'?'Data Updater':'Practice user';
  const platformView=!!context?.platform_admin;
  const noPractice=!!context&&!platformView&&context.practices.length===0;
  $('workspaceNav').hidden=!platformView&&!currentApproved();
@@ -83,8 +83,13 @@ function renderAnalytics(){
  const workspaceKey=identity+':'+selected+':'+role;
  const check=()=>{if(backend!==targetBackend||user?.id!==identity||practice?.id!==selected||practice.role!==role||!currentApproved())throw Error('Practice access changed. Reopen the dashboard.');};
  const ensure=async()=>{check();const next=await targetBackend.context();check();const allowed=next.practices.find(p=>p.id===selected&&p.active&&p.status==='approved');if(!allowed||allowed.role!==role){context=next;practice=allowed||null;render();throw Error('Practice access changed.');}};
- const checked=async(action,manage=false)=>{await ensure();if(manage&&!canManage(practice))throw Error('Practice administrator required.');const value=await action();check();return value;};
- window.DarwinAnalytics={practice:{...practice},user:{id:user.id,email:user.email,name:user.user_metadata?.full_name||user.user_metadata?.name||'',personalSettings:user.user_metadata?.gp_insight_personal_settings||null},manage:canManage(practice),platformAdmin:!!context?.platform_admin,ensure,
+ const checked=async(action,permission)=>{
+  await ensure();
+  if(permission==='reports'&&!canUpdateReports(practice))throw Error('Report upload access required.');
+  if(permission===true&&!canManage(practice))throw Error('Practice administrator required.');
+  const value=await action();check();return value;
+ };
+ window.DarwinAnalytics={practice:{...practice},user:{id:user.id,email:user.email,name:user.user_metadata?.full_name||user.user_metadata?.name||'',personalSettings:user.user_metadata?.gp_insight_personal_settings||null},manage:canManage(practice),updateReports:canUpdateReports(practice),platformAdmin:!!context?.platform_admin,ensure,
   savePersonalSettings:async settings=>{check();const updated=await targetBackend.savePersonalSettings(settings);check();user=updated;window.DarwinAnalytics.user.personalSettings=updated.user_metadata?.gp_insight_personal_settings||settings;return window.DarwinAnalytics.user.personalSettings;},
   viewerWorkspace:!context?.platform_admin,
   workspacePage:()=>{
@@ -107,22 +112,22 @@ function renderAnalytics(){
   readSettings:()=>checked(()=>targetBackend.analyticsSettings(selected)),
   individualLocumTokens:()=>targetBackend.demo?Promise.resolve([]):checked(()=>targetBackend.individualLocumTokens(selected)),
   namedClinicians:()=>checked(()=>targetBackend.namedClinicians(selected),true),
-  importNamedClinicians:rows=>checked(()=>targetBackend.importNamedClinicians(selected,rows),true),
+  importNamedClinicians:rows=>checked(()=>targetBackend.importNamedClinicians(selected,rows),'reports'),
   updateNamedClinician:(name,type,locum)=>checked(()=>targetBackend.updateNamedClinician(selected,name,type,locum),true),
   readHomeInsights:targetBackend.demo?null:()=>checked(()=>targetBackend.homeInsights(selected)),
   regenerateHomeInsights:targetBackend.demo?null:(period,metrics,version)=>checked(()=>targetBackend.regenerateHomeInsights(selected,period,metrics,version),true),
   readChartPreferences:targetBackend.demo?null:()=>checked(()=>targetBackend.chartPreferences(selected,identity)),
   writeChartPreferences:targetBackend.demo?null:(values,seed)=>checked(()=>targetBackend.saveChartPreferences(selected,identity,values,seed)),
   saveSettings:(settings,revision)=>checked(()=>targetBackend.saveAnalyticsSettings(selected,settings,revision),true),
-  save:source=>checked(async()=>targetBackend.saveAnalyticsSource(selected,{source_key:source.existing?.source_key||await sourceKey(source.kind,source.name),kind:source.kind,source_name:source.name.slice(0,200),clinical_at:source.clinical_at,row_count:source.count,payload:await packContribution(source.contribution),revision:source.existing?.revision||0}),true),
+  save:source=>checked(async()=>targetBackend.saveAnalyticsSource(selected,{source_key:source.existing?.source_key||await sourceKey(source.kind,source.name),kind:source.kind,source_name:source.name.slice(0,200),clinical_at:source.clinical_at,row_count:source.count,payload:await packContribution(source.contribution),revision:source.existing?.revision||0}),'reports'),
   remove:(key,revision)=>checked(()=>targetBackend.deleteAnalyticsSource(selected,key,revision),true),
   rapidSummary:()=>checked(async()=>{const data=await targetBackend.report(selected);return data.state?{months:monthlyAverages(data.state,data.daily),total:data.daily.reduce((n,r)=>n+Number(r.other_enquiries),0),records:data.state.record_count}:null;}),
   rapidDate:()=>report?.state?.latest_request?formatDate(report.state.latest_request+'Z'):null,
-  importRapid:file=>checked(()=>prepareUpload(file),true),
+  importRapid:file=>checked(()=>prepareUpload(file),'reports'),
   users:()=>{check();if(!canManage(practice))throw Error('Practice administrator required.');openUsersApprovals();},
   signOut:()=>run(async()=>{await analyticsFrame?.contentWindow?.clearPracticeReportCache?.();await targetBackend.logout();user=null;context=null;practice=null;report=null;render();})
  };
- analyticsFrameKey=workspaceKey;analyticsFrame=node('iframe');analyticsFrame.title='Practice Activity, Capacity, Forecast and Workforce IQ';analyticsFrame.className='analytics-frame';analyticsFrame.src='dashboard.html?v=current-week-bands-v1';$('analyticsHost').replaceChildren(analyticsFrame);
+ analyticsFrameKey=workspaceKey;analyticsFrame=node('iframe');analyticsFrame.title='Practice Activity, Capacity, Forecast and Workforce IQ';analyticsFrame.className='analytics-frame';analyticsFrame.src='dashboard.html?v=data-updater-v1';$('analyticsHost').replaceChildren(analyticsFrame);
 }
 function renderHome(content){
  const metrics=node('div',undefined,'metric-row');
@@ -142,7 +147,7 @@ function renderRapid(content){
   for(const month of rows){const row=node('tr');row.append(node('td',new Date(month.month+'-01T00:00:00Z').toLocaleDateString('en-GB',{month:'long',year:'numeric',timeZone:'UTC'})));month.averages.forEach((v,i)=>{const cell=node('td',v===null?'—':v.toLocaleString('en-GB',{minimumFractionDigits:1,maximumFractionDigits:1}));cell.title=month.days[i]?month.counts[i]+' enquiries across '+month.days[i]+' days':'No dates covered';row.append(cell);});data.body.append(row);}p.append(data.wrap);
  }else p.append(node('p','No Rapid Health data has been uploaded for this practice.','empty'));
  content.append(p);
- if(canManage(practice))renderUpload(content);
+ if(canUpdateReports(practice))renderUpload(content);
  const history=panel('Recent imports'),data=table(['Uploaded','Source','Added','Ignored']);
  for(const item of report.imports)textRow(data.body,[formatDate(item.imported_at),item.source_name,Number(item.added).toLocaleString('en-GB'),Number(item.skipped).toLocaleString('en-GB')]);
  history.append(report.imports.length?data.wrap:node('p','No imports yet.','subtle'));content.append(history);
@@ -157,7 +162,7 @@ function renderUpload(content){
  p.append(zone,node('p',backend.demo?'Demo imports are temporary and disappear when you leave or reload the demo.':'Only request counts and reporting coverage are stored for this MVP. The CSV and patient details are not retained.','subtle'));content.append(p);
 }
 async function prepareUpload(file){
- if(!canManage(practice))throw Error('Practice administrator required.');
+ if(!canUpdateReports(practice))throw Error('Report upload access required.');
  if(!/\.csv$/i.test(file.name)||!file.size||file.size>50*1024*1024)throw Error('Choose a non-empty CSV no larger than 50 MB.');
  if(!globalThis.Papa)throw Error('The CSV reader did not load. Reload the page.');
  const selected=practice.id,bundle=parseUpload(await file.text(),globalThis.Papa);
@@ -175,7 +180,7 @@ function openUsersApprovals(){
 function renderUsers(content,{practiceId=practice?.id,people=members,refresh=reload,administratorsOnly=false}={}){
  const heading=administratorsOnly?'Administrator approvals':'Users & approvals';
  const p=panel(heading),data=table(['User','Role','Access','Actions']);
- for(const member of people){const row=node('tr'),status=node('td'),actions=node('td'),badge=node('span',member.status,'badge '+member.status);status.append(badge);row.append(node('td',member.email),node('td',member.role==='practice_admin'?'Administrator':'Viewer'),status,actions);
+ for(const member of people){const row=node('tr'),status=node('td'),actions=node('td'),badge=node('span',member.status,'badge '+member.status);status.append(badge);row.append(node('td',member.email),node('td',member.role==='practice_admin'?'Administrator':member.role==='data_updater'?'Data Updater':'Viewer'),status,actions);
   const allowed=member.user_id!==user.id&&(context.platform_admin||member.role!=='practice_admin');
   if(allowed){
    const group=node('div',undefined,'actions');
@@ -197,15 +202,26 @@ function renderUsers(content,{practiceId=practice?.id,people=members,refresh=rel
     await refresh();
     notice(result.email_submitted===false?'Access approved. The email could not be sent. Select Retry approval email.':result.email_submitted?'Access approved and approval email submitted.':'Practice access approved.',result.email_submitted===false);
    }
+   if(!administratorsOnly&&member.status==='approved'&&['viewer','data_updater'].includes(member.role)){
+    const role=member.role==='viewer'?'data_updater':'viewer';
+    const label=role==='data_updater'?'Data Updater':'Viewer';
+    const change=button('Make '+label,async()=>{
+     await backend.setDataRole(practiceId,member.user_id,role);
+     await refresh();
+     notice(member.email+' now has '+label+' access.');
+    });
+    change.setAttribute('aria-label','Make '+member.email+' a '+label);
+    group.append(change);
+   }
    if(member.status!=='suspended')group.append(button('Suspend',async()=>{await backend.setStatus(practiceId,member.user_id,'suspended');await refresh();notice('Practice access suspended.');}));
-   if(!administratorsOnly&&member.role==='viewer'){
+   if(!administratorsOnly&&['viewer','data_updater'].includes(member.role)){
     group.append(button('Remove',async()=>{
      if(!window.confirm('Remove '+member.email+' from this practice? They will need a new invitation and approval to regain access.'))return;
      await backend.removeViewer(practiceId,member.user_id);
      await refresh();
-     notice('Viewer removed. You can invite them again at any time.');
+     notice('User removed. You can invite them again at any time.');
     }));
-    if(!backend.demo)group.append(button('Delete account',async()=>{
+    if(!backend.demo&&member.role==='viewer')group.append(button('Delete account',async()=>{
      if(!window.confirm('Permanently delete the GP Insight IQ account for '+member.email+'? Their email and password will be removed. If you invite them again, they will need to create a new account.'))return;
      await backend.deleteViewerAccount(practiceId,member.user_id);
      await refresh();

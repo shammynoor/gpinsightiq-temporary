@@ -1,5 +1,6 @@
 export const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 export const canManage=practice=>practice?.active!==false&&practice?.status==='approved'&&['practice_admin','platform_admin'].includes(practice.role);
+export const canUpdateReports=practice=>practice?.active!==false&&practice?.status==='approved'&&['practice_admin','data_updater'].includes(practice.role);
 export function parseUpload(text,papa,rh=globalThis.DirectRHCSV){
  if(!rh)throw Error('The CSV importer did not load. Reload the page.');
  const {fields,rows}=rh.parse(text,papa),index=Object.fromEntries(fields.map((name,i)=>[name,i]));

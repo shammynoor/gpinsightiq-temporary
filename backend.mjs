@@ -11,7 +11,7 @@ export class SupabaseBackend{
  context(){return this.rpc('my_context');}
  async individualLocumTokens(practice){const data=await this.rpc('individual_locum_tokens',{p_practice:practice});return data.map(row=>row.person_token);}
  async namedClinicians(practice){const {data,error}=await this.client.from('iq_named_clinicians').select('name,user_type,locum').eq('practice_id',practice).order('name');if(error)throw error;return data;}
- async importNamedClinicians(practice,rows){const records=rows.map(row=>({practice_id:practice,name:row.name,user_type:row.user_type}));const {error}=await this.client.from('iq_named_clinicians').upsert(records,{onConflict:'practice_id,name,user_type',ignoreDuplicates:true});if(error)throw error;}
+ importNamedClinicians(practice,rows){return this.rpc('import_named_clinicians',{p_practice:practice,p_rows:rows});}
  async updateNamedClinician(practice,name,userType,locum){const {data,error}=await this.client.from('iq_named_clinicians').update({locum}).eq('practice_id',practice).eq('name',name).eq('user_type',userType).select('name');if(error)throw error;if(data.length!==1)throw Error('The user was not found or access changed.');}
  async analyticsSources(practice){const {data,error}=await this.client.from('iq_analytics_sources').select('source_key,kind,source_name,clinical_at,imported_at,row_count,revision').eq('practice_id',practice).order('source_name');if(error)throw error;return data;}
  async analyticsPayload(practice,key){const {data,error}=await this.client.from('iq_analytics_sources').select('payload').eq('practice_id',practice).eq('source_key',key).single();if(error)throw error;return data.payload;}
@@ -79,6 +79,7 @@ export class SupabaseBackend{
   return data;
  }
  members(practice){return this.rpc('list_members',{p_practice:practice});}
+ setDataRole(practice,user,role){return this.rpc('set_member_data_role',{p_practice:practice,p_user:user,p_role:role});}
  setStatus(practice,user,status){return this.rpc('set_member_status',{p_practice:practice,p_user:user,p_status:status});}
  removeViewer(practice,user){return this.rpc('remove_practice_viewer',{p_practice:practice,p_user:user});}
  deleteViewerAccount(practice,user){return this.rpc('delete_practice_viewer_account',{p_practice:practice,p_user:user});}

@@ -140,14 +140,23 @@ function setupResponsiveHeader(){
  $('headerPersonalSettings')?.addEventListener('click',()=>{$('headerAccountMenu')?.removeAttribute('open');showPage('personalSettings')});
 }
 
+function canUploadPracticeReports(){return isOwner||iqBridge?.updateReports===true;}
 function applyAccessMode(){
+ const dataUpdater=!isOwner&&canUploadPracticeReports();
+ document.body.classList.toggle('data-updater-mode',dataUpdater);
+ const reportsNav=$('navPracticeSettings');
+ reportsNav.hidden=!canUploadPracticeReports();
+ reportsNav.textContent=dataUpdater?'Practice reports':'Practice settings';
+ $('practiceTab-users').hidden=dataUpdater;
+ $('practiceTab-list').hidden=dataUpdater;
+
  document.body.classList.toggle('viewer-mode',!isOwner);
  const sessionBuilderNav=document.getElementById('navSessionBuilder');if(sessionBuilderNav)sessionBuilderNav.hidden=!canEditSessionBuilder();
  const slotReleaseNav=document.getElementById('navSlotRelease');if(slotReleaseNav)slotReleaseNav.hidden=!canEditSessionBuilder();
  const slotReleaseBetaNav=document.getElementById('navSlotReleaseBeta');if(slotReleaseBetaNav)slotReleaseBetaNav.hidden=!canEditSessionBuilder();
  if(!canEditSessionBuilder()){const frame=document.getElementById('slotReleaseFrame');frame?.removeAttribute('src');document.getElementById('slotReleasePage')?.classList.add('hidden');document.getElementById('slotReleaseBetaFrame')?.removeAttribute('src');document.getElementById('slotReleaseBetaPage')?.classList.add('hidden');}
- for(const id of ['navCategories','navPeople','navPracticeSettings','navStaffingPlanner','chooseFolder','sourceSetup']){const el=document.getElementById(id);if(el)el.hidden=!isOwner}
- const label=document.getElementById('accessRoleLabel');if(label)label.textContent=iqBridge?.platformAdmin?'Platform administrator':isOwner?'Practice administrator':'Practice viewer';
+ for(const id of ['navCategories','navPeople','navStaffingPlanner','chooseFolder','sourceSetup']){const el=document.getElementById(id);if(el)el.hidden=!isOwner}
+ const label=document.getElementById('accessRoleLabel');if(label)label.textContent=iqBridge?.platformAdmin?'Platform administrator':isOwner?'Practice administrator':dataUpdater?'Data Updater':'Practice viewer';
 }
 async function identifyOwner(){
  const drive=await graph('/me/drive?$select=id');
@@ -2133,7 +2142,7 @@ function initCSVDragDrop(){
  window.addEventListener('dragenter',event=>{
   if(!csvFileDrag(event))return;
   event.preventDefault();csvDragDepth++;
-  if(!csvDropBusy)csvDropOverlay(true);
+  if(!csvDropBusy&&canUploadPracticeReports())csvDropOverlay(true);
  });
  window.addEventListener('dragover',event=>{
   if(!csvFileDrag(event))return;
@@ -3470,7 +3479,7 @@ function updateHomePracticeName(){const el=$('homePracticeName');if(el)el.textCo
 let practiceSettingsTab='users',practiceUsersLoading=false,practiceUserRemovalBusy=false;
 let practiceUsersSnapshot={base:'',permissions:[]};
 function selectPracticeSettingsTab(tab){
- practiceSettingsTab=['list','reports'].includes(tab)?tab:'users';
+ practiceSettingsTab=isOwner?(['list','reports'].includes(tab)?tab:'users'):'reports';
  writeChartPreference('practiceSettings:tab',practiceSettingsTab);
  for(const name of ['users','list','reports']){
   const selected=practiceSettingsTab===name;
@@ -4562,7 +4571,7 @@ function showPage(which,{historyMode='push'}={}){
  if(which==='chart2')which='chart';
  const forecastMode=which==='dailyForecast'?'daily':which==='weeklyForecast'?'weekly':null;
  const known=forecastMode||which==='chart2'||workspacePages.some(([, , name])=>name===which);
- if(!known||(['sessionBuilder','slotRelease','slotReleaseBeta'].includes(which)&&!canEditSessionBuilder())||(!isOwner&&['categories','people','sessionSettings','practiceSettings','staffingPlanner'].includes(which))){
+ if(!known||(['sessionBuilder','slotRelease','slotReleaseBeta'].includes(which)&&!canEditSessionBuilder())||(which==='practiceSettings'&&!canUploadPracticeReports())||(!isOwner&&['categories','people','sessionSettings','staffingPlanner'].includes(which))){
   if(historyMode!=='push')showPage('home',{historyMode});
   return;
  }
@@ -6150,13 +6159,18 @@ function updateHomeReportDates(items){
 }
 let iqUploadElement=null,iqUploadStatus=null;
 function iqCreateUploadPanel(){
- if(!isOwner)return;
+ if(!canUploadPracticeReports())return;
  const panel=document.createElement('section');panel.className='iq-import-panel';panel.id='practicePanel-reports';panel.hidden=true;iqUploadElement=panel;
  panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby','practiceTab-reports');
  const heading=document.createElement('h3');heading.textContent='Upload practice reports';
  iqUploadStatus=document.createElement('p');iqUploadStatus.className='iq-import-status';iqUploadStatus.setAttribute('role','status');
  const list=document.createElement('ul');list.id='iqSources';list.className='iq-source-list';
- panel.append(heading,iqUploadStatus,list);$('practicePanel-list').after(panel);
+ const label=document.createElement('label');
+ label.textContent=isOwner?'Choose a report CSV or settings JSON':'Choose a report CSV';
+ const input=document.createElement('input');input.type='file';input.accept=isOwner?'.csv,.json':'.csv';
+ input.addEventListener('change',()=>{const file=input.files?.[0];input.value='';if(file)void replaceExistingCSV(file);});
+ label.append(input);
+ panel.append(heading,label,iqUploadStatus,list);$('practicePanel-list').after(panel);
  iqRenderSources();
 }
 function iqRenderSources(){
@@ -6173,7 +6187,7 @@ function iqRenderSources(){
   coverage.textContent=iqReportCoverage(iqContributions.get(source.source_key)?.value);
   details.append(coverage);
   row.append(details);
-  if(source.kind==='slot'){
+  if(isOwner&&source.kind==='slot'){
    const remove=document.createElement('button');
    remove.type='button';
    remove.textContent='Remove';
@@ -6208,11 +6222,12 @@ function iqReportCoverage(contribution){
 }
 async function replaceExistingCSV(file){
  if(iqUploading)return;
- if(!isOwner){csvDropStatus('Practice administrator access is required.',true);return;}
+ if(!canUploadPracticeReports()){csvDropStatus('Report upload access is required.',true);return;}
  iqUploading=true;csvDropBusy=true;
  try{
   if(!file||!file.size||file.size>50*1024*1024||! /\.(csv|json)$/i.test(file.name))throw Error('Choose one non-empty CSV or settings JSON up to 50 MB.');
   await iqBridge.ensure();
+  if(!isOwner&&/\.json$/i.test(file.name))throw Error('Shared settings imports require a practice administrator.');
   const text=await file.text();
   if(/\.json$/i.test(file.name)){
    const settings=parseSettingsJSON(text);delete settings.folder;delete settings.peopleClinicianType;delete settings.peopleLocum;if(!confirm('Replace this practice’s shared settings with '+file.name+'? Personal display preferences are kept separately.'))return;
