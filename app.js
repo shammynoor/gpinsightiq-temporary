@@ -2597,6 +2597,9 @@ function historicAvailabilityDates(){
  historicAvailabilitySummary={first,last,months:[...months].sort()};
  return historicAvailabilitySummary;
 }
+function historicHolidayExcluded(week){
+ return !monthlyMode&&excludeBankHolidays&&bankHolidayWeeks.has(week)&&week!==thisWeek;
+}
 function historicBookingFilterCounts(){
  // Count only bookings eligible for the currently displayed chart, while
  // ignoring each option's own on/off state so it can be switched back on.
@@ -2607,10 +2610,10 @@ function historicBookingFilterCounts(){
  for(const r of historicalBookingRecords()){
   if(r.status!=='Booked'||excludedSlotTypes.has(r.slot)||!(r.count>0)||!locumMatches(r,'chartPage'))continue;
   const period=periodKey(r);if(!period)continue;
-  if((firstPeriod&&period<firstPeriod)||(lastPeriod&&period>lastPeriod))continue;
+  if((firstPeriod&&period<firstPeriod)||(lastPeriod&&period>lastPeriod&&!periodIsCurrent(period)))continue;
   if(period>(monthlyMode?thisMonth:thisWeek))continue;
   if(!showCurrentWeek&&periodIsCurrent(period))continue;
-  if(!monthlyMode&&excludeBankHolidays&&bankHolidayWeeks.has(r.bookedWeek))continue;
+  if(historicHolidayExcluded(r.bookedWeek))continue;
   const month=period.slice(0,7);
   if((demandMonthStart&&month<demandMonthStart)||(demandMonthEnd&&month>demandMonthEnd))continue;
   const urgency=capacityUrgencyCategory(r.slot);
@@ -2635,7 +2638,7 @@ function historicBookingHasData(){
   const p=periodKey(r),m=p?.slice(0,7);
   if(!p||p>(monthlyMode?thisMonth:thisWeek)||(!showCurrentWeek&&periodIsCurrent(p)))return false;
   if(first&&p<(monthlyMode?first.slice(0,7):mondayOf(first)))return false;
-  if(last&&p>(monthlyMode?last.slice(0,7):mondayOf(last)))return false;
+  if(last&&p>(monthlyMode?last.slice(0,7):mondayOf(last))&&!periodIsCurrent(p))return false;
   if((demandMonthStart&&m<demandMonthStart)||(demandMonthEnd&&m>demandMonthEnd))return false;
   const group=capacityUrgencyCategory(r.slot);
   return !!group&&!disabledDemandUrgencyGroups.has(group);
@@ -2718,7 +2721,7 @@ function renderDemandClassificationToggles(rootId,names,mapping,disabled,colourM
 }
 function includedRecord(r){
  if(demandFilterCache&&demandFilterCache.has(r))return demandFilterCache.get(r);
- const result=!excludedSlotTypes.has(r.slot)&&r.status==='Booked'&&clinicianMatches(r.clinician,r.person)&&consultMatches(r.slot)&&locumMatches(r,'chartPage')&&(monthlyMode||!excludeBankHolidays||!bankHolidayWeeks.has(r.bookedWeek));
+ const result=!excludedSlotTypes.has(r.slot)&&r.status==='Booked'&&clinicianMatches(r.clinician,r.person)&&consultMatches(r.slot)&&locumMatches(r,'chartPage')&&!historicHolidayExcluded(r.bookedWeek);
  if(demandFilterCache)demandFilterCache.set(r,result);
  return result;
 }
@@ -2814,12 +2817,12 @@ const regroup=breakdown==='clinician'||breakdown==='clinicianSubtype'||breakdown
 const activeWeekSet=new Set();
 for(const r of historicalBookingRecords()){if(includedRecord(r)){const key=periodKey(r);if(key)activeWeekSet.add(key)}}
 const reportClock=Number.isFinite(capacityCSVLatestModified)?dayView2LondonClock(new Date(Math.min(Date.now(),capacityCSVLatestModified))):null;
-if(showCurrentWeek&&reportClock&&periodKey({bookedDay:reportClock.date,bookedWeek:mondayOf(reportClock.date)})===(monthlyMode?thisMonth:thisWeek)&&(monthlyMode||!excludeBankHolidays||!bankHolidayWeeks.has(thisWeek)))activeWeekSet.add(monthlyMode?thisMonth:thisWeek);
+if(showCurrentWeek&&reportClock&&periodKey({bookedDay:reportClock.date,bookedWeek:mondayOf(reportClock.date)})===(monthlyMode?thisMonth:thisWeek))activeWeekSet.add(monthlyMode?thisMonth:thisWeek);
 const activeWeeks=[...activeWeekSet].sort();
 const {first:firstAppointmentDate,last:lastAppointmentDate}=historicAvailabilityDates();
 const firstPeriod=firstAppointmentDate?(monthlyMode?firstAppointmentDate.slice(0,7):mondayOf(firstAppointmentDate)):'';
 const lastPeriod=lastAppointmentDate?(monthlyMode?lastAppointmentDate.slice(0,7):mondayOf(lastAppointmentDate)):'';
-const selectedWeeks=activeWeeks.filter(w=>(!firstPeriod||w>=firstPeriod)&&(!lastPeriod||w<=lastPeriod)&&w<=(monthlyMode?thisMonth:thisWeek)&&(showCurrentWeek||!periodIsCurrent(w)));
+const selectedWeeks=activeWeeks.filter(w=>(!firstPeriod||w>=firstPeriod)&&(!lastPeriod||w<=lastPeriod||periodIsCurrent(w))&&w<=(monthlyMode?thisMonth:thisWeek)&&(showCurrentWeek||!periodIsCurrent(w)));
 const sums=new Map(selectedWeeks.map(w=>[w,0]));
 const demandCategoryTotals=Object.fromEntries(groupUrgencyNames.map(name=>[name,new Map(selectedWeeks.map(w=>[w,0]))]));
 const selectedTypeSet=new Set(selectedTypes);
@@ -2872,7 +2875,7 @@ function setupDemandMonthSlider(){
  const toIndex=m=>Number(m.slice(0,4))*12+Number(m.slice(5,7))-1;
  const toMonth=i=>String(Math.floor(i/12)).padStart(4,'0')+'-'+String(i%12+1).padStart(2,'0');
  const limit=reportMonth??toIndex(last);
- const low=toIndex(first),high=Math.max(low,Math.min(toIndex(last),limit));
+ const low=toIndex(first),high=Math.max(low,limit);
  const bounds=first+'|'+toMonth(high);
  const [a,b]=monthRangeSelection('demandRange',low,high);
  demandMonthBounds=bounds;demandMonthStart=toMonth(a);demandMonthEnd=toMonth(b);
@@ -3111,6 +3114,8 @@ function drawCombinedDemandChart(){
  const range=demandMonthStart&&demandMonthEnd?[demandMonthStart+'-01',new Date(Date.UTC(Number(demandMonthEnd.slice(0,4)),Number(demandMonthEnd.slice(5,7)),0)).toISOString().slice(0,10)]:null;
  const currentPosition=x({date:currentKey});
  const nowcastDaily=new Map(nowcastCategories.map(name=>[name,new Map()])),nowcastTimed=new Map(nowcastCategories.map(name=>[name,[]]));
+ const closedDates=monthlyMode||!currentInView?[]:Array.from({length:7},(_,i)=>GPCorrectness.shift(thisWeek,i))
+  .filter(date=>englandWalesBankHolidays(Number(date.slice(0,4))).has(date));
  const snapshot=Number.isFinite(capacityCSVLatestModified)?new Date(Math.min(Date.now(),capacityCSVLatestModified)):null;
  const snapshotClock=snapshot?dayView2LondonClock(snapshot):null;
  const asOfLabel=snapshot?snapshot.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'})+' London time':'timestamp unavailable';
@@ -3137,12 +3142,33 @@ function drawCombinedDemandChart(){
   const count=totalsFor(category).get(date)||0;
   return {date,rawCount:count,count:adjustedCount(date,count),year:Number(date.slice(0,4))};
  }),smoothingOptions);
+ const drawCurrentBookings=(category,period,projection,{actualOffset=0,estimateOffset=0}={})=>{
+  const colour=seriesColour(category);
+  const observed=projection.observed??period.count,rawObserved=projection.rawObserved??period.rawCount;
+  const meta={category,mode:monthlyMode?'month':'week',observed,rawObserved,asOfLabel,logicalPeriod:period.date};
+  traces.push({name:category+' bookings so far',showlegend:false,type:'scatter',mode:'markers',
+   x:[currentPosition],y:[actualOffset+observed],customdata:[[period.date,rawObserved,observed]],cliponaxis:false,
+   marker:{symbol:'circle-open',size:7,color:colour,line:{color:colour,width:1.3}},line:{color:colour,width:0},
+   hoverinfo:'text',text:category+': '+Math.round(rawObserved).toLocaleString('en-GB')+' actual bookings so far',meta:{currentObserved:meta}});
+  maxCount=Math.max(maxCount,actualOffset+observed);
+  if(projection.error)return observed;
+  const low=estimateOffset+projection.low,high=estimateOffset+projection.high,centre=(low+high)/2;
+  const whiskerColour=/^#[0-9a-f]{6}$/i.test(colour)?'rgba('+[1,3,5].map(i=>parseInt(colour.slice(i,i+2),16)).join(',')+',0.65)':'rgba(38,120,173,0.65)';
+  traces.push({name:category+' estimated range',showlegend:false,type:'scatter',mode:'lines',
+   x:[currentPosition,currentPosition,currentPosition],y:[low,centre,high],line:{color:whiskerColour,width:1.1},
+   hoverinfo:'text',text:category+' indicative 70% prediction interval: '+Math.round(projection.low).toLocaleString('en-GB')+'–'+Math.round(projection.high).toLocaleString('en-GB'),
+   meta:{nowcast:{...projection,category,asOfLabel}}});
+  traces.push({name:category+' range caps',showlegend:false,type:'scatter',mode:'markers',x:[currentPosition],y:[centre],marker:{size:0,opacity:0},
+   error_y:{type:'data',symmetric:false,array:[high-centre],arrayminus:[centre-low],color:whiskerColour,thickness:1.1,width:3},hoverinfo:'skip',meta:{rangeCaps:true}});
+  maxCount=Math.max(maxCount,high);
+  return observed;
+ };
  let stackProjectionUnavailable=false;
  if(stacked){
   const stackedTotals=new Map(),stackedRunning=new Map(),projections=new Map();
   if(currentInView){
    for(const category of series){
-    const result=GPCorrectness.currentPeriodNowcast({mode:monthlyMode?'month':'week',currentDate:todayLondon,clock:snapshotClock,daily:[...(nowcastDaily.get(category)?.values()||[])],timed:nowcastTimed.get(category)||[],coverage:slotReportCoverage,excludedPeriods:monthlyMode||!excludeBankHolidays?[]:[...bankHolidayWeeks]});
+    const result=GPCorrectness.currentPeriodNowcast({mode:monthlyMode?'month':'week',currentDate:todayLondon,clock:snapshotClock,daily:[...(nowcastDaily.get(category)?.values()||[])],timed:nowcastTimed.get(category)||[],coverage:slotReportCoverage,excludedPeriods:monthlyMode?[]:[...bankHolidayWeeks],closedDates});
     projections.set(category,result);
    }
    stackProjectionUnavailable=series.some(category=>{const p=projections.get(category);return !p||p.error||!Number.isFinite(p.estimate)});
@@ -3186,6 +3212,15 @@ function drawCombinedDemandChart(){
    }
   }
   for(const value of stackedTotals.values())maxCount=Math.max(maxCount,value);
+  if(currentInView){
+   let actualOffset=0,estimateOffset=0;
+   for(const category of series){
+    const period=bookingPoints(category).at(-1);
+    const projection=stackProjectionUnavailable?{...projections.get(category),error:true}:projections.get(category);
+    actualOffset+=drawCurrentBookings(category,period,projection,{actualOffset,estimateOffset});
+    if(!projection.error)estimateOffset+=projection.estimate;
+   }
+  }
  }
  if(!stacked)for(const category of series){
   const points=bookingPoints(category);
@@ -3210,30 +3245,16 @@ function drawCombinedDemandChart(){
     line:{color:seriesColour(category),width,shape:demandSmoothingLevel()?'spline':'linear',smoothing:0.5},
     hoverinfo:'text',text:plotPoints.map(p=>p.date)});
    if(partial){
-    const projection=GPCorrectness.currentPeriodNowcast({mode:monthlyMode?'month':'week',currentDate:todayLondon,clock:snapshotClock,daily:[...(nowcastDaily.get(category)?.values()||[])],timed:nowcastTimed.get(category)||[],coverage:slotReportCoverage,excludedPeriods:monthlyMode||!excludeBankHolidays?[]:[...bankHolidayWeeks]});
-    const colour=seriesColour(category);
-    const markerX=currentPosition;
-    const observed=Number.isFinite(projection.observed)?projection.observed:last.count,rawObserved=Number.isFinite(projection.rawObserved)?projection.rawObserved:last.rawCount;
-    const currentActual={category,mode:monthlyMode?'month':'week',observed,rawObserved,asOfLabel,logicalPeriod:last.date};
-    traces.push({name:category+' current '+currentActual.mode+' so far',showlegend:false,type:'scatter',mode:'markers',
-     x:[markerX],y:[observed],customdata:[[last.date,rawObserved,observed]],cliponaxis:false,
-     marker:{symbol:'circle-open',size:7,color:colour,line:{color:colour,width:1.3}},line:{color:colour,width:0},
-     hoverinfo:'text',text:category+': '+Math.round(rawObserved).toLocaleString('en-GB')+' actual bookings so far',meta:{currentObserved:currentActual}});
+    const projection=GPCorrectness.currentPeriodNowcast({mode:monthlyMode?'month':'week',currentDate:todayLondon,clock:snapshotClock,daily:[...(nowcastDaily.get(category)?.values()||[])],timed:nowcastTimed.get(category)||[],coverage:slotReportCoverage,excludedPeriods:monthlyMode?[]:[...bankHolidayWeeks],closedDates});
+    const colour=seriesColour(category),markerX=currentPosition;
+    drawCurrentBookings(category,last,projection);
     if(projection.error)continue;
-    const whiskerColour=/^#[0-9a-f]{6}$/i.test(colour)?'rgba('+[1,3,5].map(i=>parseInt(colour.slice(i,i+2),16)).join(',')+',0.65)':'rgba(38,120,173,0.65)';
-    const meta={...projection,category,asOfLabel},centre=(projection.low+projection.high)/2;
-    traces.push({name:category+' '+year+' estimated range',legendgroup:String(year),showlegend:false,type:'scatter',mode:'lines',
-     x:[markerX,markerX,markerX],y:[projection.low,centre,projection.high],line:{color:whiskerColour,width:1.1},
-     hoverinfo:'text',text:category+' indicative 70% prediction interval: '+Math.round(projection.low).toLocaleString('en-GB')+'–'+Math.round(projection.high).toLocaleString('en-GB')+' · Actual so far: '+Math.round(projection.rawObserved).toLocaleString('en-GB')+' · Report: '+asOfLabel,meta:{nowcast:meta}});
-    traces.push({name:category+' range caps',showlegend:false,type:'scatter',mode:'markers',x:[markerX],y:[centre],marker:{size:0,opacity:0},
-     error_y:{type:'data',symmetric:false,array:[projection.high-centre],arrayminus:[centre-projection.low],color:whiskerColour,thickness:1.1,width:3},hoverinfo:'skip',meta:{rangeCaps:true}});
     // Keep the finishing estimate and its range at the current-period date, joined to history.
     const lastComplete=complete.at(-1)||previousPoint;
     const bridge=lastComplete?.run===last.run?lastComplete:null;
-    traces.push({name:category+' '+year+' estimated finish',legendgroup:String(year),showlegend:false,type:'scatter',mode:'lines',
+    traces.push({name:category+' '+year+' estimated finish',legendgroup:String(year),showlegend:false,type:'scatter',mode:bridge?'lines':'markers',
      x:bridge?[x(bridge),markerX]:[markerX],y:bridge?[bridge.smoothed,projection.estimate]:[projection.estimate],
      line:{color:colour,width:1.35,dash:'1px,3px'},hoverinfo:'skip',meta:{estimateConnector:true}});
-    maxCount=Math.max(maxCount,projection.high);
    }
   }
  }
@@ -6289,7 +6310,8 @@ async function replaceExistingCSV(file){
    GPRollingSlots.reconcile(entries); // Fail before saving if historic aggregates cannot be split safely.
    const previousDate=latest?GPCorrectness.londonDate(new Date(latest)):null;
    const gap=previousDate&&from>previousDate?' The previous report was dated '+previousDate+'; changes to appointments before '+from+' may be missing because more than seven days have passed.':'';
-   if(!confirm('Add this complete weekly Slot Report? Report date: '+reportDate+'. Its data from '+from+' onwards will replace overlapping older report data. Earlier history stays in place. Confirm that the file timestamp matches its export date.'+gap))return;
+   const coverageEnd=overlapBeforeWeeklyWindow?' through '+dates.at(-1):' onwards';
+   if(!confirm('Add this complete weekly Slot Report? Report date: '+reportDate+'. Its data from '+from+coverageEnd+' will replace overlapping older report data. Confirm that the file timestamp matches its export date.'+gap))return;
   }else{
    const message=existing?'Replace '+existing.source_name+' with this refreshed export? Its previous counts will be replaced.':'Add '+file.name+' as a new report source? Use a new source only for a separate, non-overlapping reporting period; refreshed exports should replace an existing source.';
    if(!confirm(message))return;

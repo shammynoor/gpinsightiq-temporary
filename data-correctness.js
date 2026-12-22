@@ -21,7 +21,17 @@ function coverageFromEntries(entries){
   if(!start)continue;
   // Each cache version contains that file's modification time, not another file's.
   let asOf='';try{const value=JSON.parse(contribution.version)[2];if(value&&Number.isFinite(Date.parse(value)))asOf=londonDate(new Date(value));}catch(_){}
-  ranges.push({start,end,asOf});
+  let segments=[{start,end,asOf}];
+  for(const gap of contribution.coverageGaps||[]){
+   segments=segments.flatMap(segment=>{
+    if(gap.from>segment.end||(gap.end&&gap.end<segment.start))return [segment];
+    const remaining=[];
+    if(segment.start<gap.from)remaining.push({...segment,end:shift(gap.from,-1)});
+    if(gap.end&&gap.end<segment.end)remaining.push({...segment,start:shift(gap.end,1)});
+    return remaining;
+   });
+  }
+  ranges.push(...segments);
  }
  return ranges;
 }
@@ -131,15 +141,20 @@ function quantile(values,p){
  const sorted=values.filter(Number.isFinite).slice().sort((a,b)=>a-b);if(!sorted.length)return NaN;
  const at=(sorted.length-1)*p,lo=Math.floor(at);return sorted[lo]+(sorted[Math.ceil(at)]-sorted[lo])*(at-lo);
 }
-function currentPeriodNowcast({mode='week',currentDate,clock,daily=[],timed=[],coverage=[],excludedPeriods=[],predictionCoverage=.70}={}){
+function currentPeriodNowcast({mode='week',currentDate,clock,daily=[],timed=[],coverage=[],excludedPeriods=[],closedDates=[],predictionCoverage=.70}={}){
  if(!validDate(currentDate)||!clock||!validDate(clock.date)||!Number.isFinite(clock.minute))return {error:'A dated report snapshot is needed.'};
  const key=mode==='month'?currentDate.slice(0,7):monday(currentDate),bounds=periodBounds(key,mode);
  if(clock.date<bounds.start)return {error:'The latest report predates the current '+mode+'.'};
  if(clock.date>currentDate)return {error:'The report snapshot is in the future.'};
  const minute=Math.max(0,Math.min(1440,clock.minute)),dateCounts=new Map(),rawCounts=new Map();
  for(const row of daily){if(!validDate(row.date)||!Number.isFinite(row.count)||row.count<0)continue;dateCounts.set(row.date,(dateCounts.get(row.date)||0)+row.count);rawCounts.set(row.date,(rawCounts.get(row.date)||0)+(Number.isFinite(row.rawCount)?row.rawCount:row.count))}
+ const observedDates=[];
+ for(let date=bounds.start;date<=clock.date;date=shift(date,1))observedDates.push(date);
+ const observed=observedDates.reduce((n,date)=>n+(dateCounts.get(date)||0),0);
+ const rawObserved=observedDates.reduce((n,date)=>n+(rawCounts.get(date)||0),0);
+ const unavailable=error=>({error,observed,rawObserved});
  const ranges=coverage.filter(r=>validDate(r.start)&&validDate(r.end)).map(r=>({...r,end:[r.end,shift(bounds.start,-1),...(validDate(r.asOf)?[shift(r.asOf,-1)]:[])].sort()[0]})).filter(r=>r.start<=r.end);
- if(!ranges.length)return {error:'Report coverage is needed to identify complete history.'};
+ if(!ranges.length)return unavailable('Report coverage is needed to identify complete history.');
  const earliest=ranges.map(r=>r.start).sort()[0],oldest=mode==='month'?shift(bounds.start,-750):shift(bounds.start,-7*104);
  let cursor=mode==='month'?earliest.slice(0,7)+'-01':monday(earliest);
  const history=[],excluded=new Set(excludedPeriods);
@@ -150,11 +165,11 @@ function currentPeriodNowcast({mode='week',currentDate,clock,daily=[],timed=[],c
   cursor=shift(period.end,1);
  }
  const samples=history.slice(mode==='month'?-24:-104),minimum=mode==='month'?6:8;
- if(samples.length<minimum)return {error:'At least '+minimum+' complete covered '+(mode==='month'?'months':'weeks')+' are needed.'};
+ if(samples.length<minimum)return unavailable('At least '+minimum+' complete covered '+(mode==='month'?'months':'weeks')+' are needed.');
  const historyDates=new Set(samples.flatMap(p=>p.dates)),weekdaySum=Array(7).fill(0),weekdayDays=Array(7).fill(0),timeTotal=Array(7).fill(0),timeElapsed=Array(7).fill(0);
  for(const date of historyDates){const weekday=new Date(date+'T12:00:00Z').getUTCDay();weekdaySum[weekday]+=dateCounts.get(date)||0;weekdayDays[weekday]++}
  const weekdayWeight=weekdaySum.map((n,i)=>weekdayDays[i]?n/weekdayDays[i]:0);
- if(!weekdaySum.some(n=>n>0))return {error:'No historical bookings match these filters.'};
+ if(!weekdaySum.some(n=>n>0))return unavailable('No historical bookings match these filters.');
  for(const row of timed){
   if(!historyDates.has(row.date)||!Number.isFinite(row.minute)||row.minute<0||row.minute>=1440||!Number.isFinite(row.count)||row.count<0)continue;
   const weekday=new Date(row.date+'T12:00:00Z').getUTCDay();timeTotal[weekday]+=row.count;if(row.minute<=minute)timeElapsed[weekday]+=row.count;
@@ -164,15 +179,23 @@ function currentPeriodNowcast({mode='week',currentDate,clock,daily=[],timed=[],c
  const withinDay=intradayProfile?timeElapsed[weekday]/timeTotal[weekday]:minute/1440;
  const dates=[];for(let date=bounds.start;date<=bounds.end;date=shift(date,1))dates.push(date);
  const weight=date=>weekdayWeight[new Date(date+'T12:00:00Z').getUTCDay()];
- const fullWeight=dates.reduce((n,date)=>n+weight(date),0);
- if(!(fullWeight>0))return {error:'No comparable booking pattern is available.'};
- const elapsed=dates.reduce((n,date)=>n+weight(date)*(date<clock.date?1:date===clock.date?withinDay:0),0);
+ // Match historic samples to the open days of a shortened current week.
+ // Actual bookings on closed days still count in the displayed total.
+ const closed=new Set(mode==='week'?closedDates:[]);
+ const openOffsets=new Set(dates.flatMap((date,index)=>closed.has(date)?[]:[index]));
+ const openDates=dates.filter((_,index)=>openOffsets.has(index));
+ const fullWeight=openDates.reduce((n,date)=>n+weight(date),0);
+ if(!(fullWeight>0))return unavailable('No comparable booking pattern is available.');
+ const elapsed=openDates.reduce((n,date)=>n+weight(date)*(date<clock.date?1:date===clock.date?withinDay:0),0);
  const fraction=Math.max(0,Math.min(1,elapsed/fullWeight));
- const observed=dates.filter(date=>date<=clock.date).reduce((n,date)=>n+(dateCounts.get(date)||0),0);
- const rawObserved=dates.filter(date=>date<=clock.date).reduce((n,date)=>n+(rawCounts.get(date)||0),0);
- const typical=quantile(samples.map(p=>p.total),0.5),priorExposure=Math.min(0.25,1/dates.length),prior=Math.max(1,typical*priorExposure);
+ const comparable=samples.map(sample=>{
+  const sampleDates=mode==='week'?sample.dates.filter((_,index)=>openOffsets.has(index)):sample.dates;
+  const total=sampleDates.reduce((n,date)=>n+(dateCounts.get(date)||0),0);
+  return {dates:sampleDates,total};
+ });
+ const typical=quantile(comparable.map(p=>p.total),0.5),priorExposure=Math.min(0.25,1/dates.length),prior=Math.max(1,typical*priorExposure);
  const candidates=[];
- for(const sample of samples){
+ for(const sample of comparable){
   let exposure=fraction*sample.dates.reduce((n,date)=>n+weight(date),0),partial=0;
   for(const date of sample.dates){const w=weight(date);if(w<=0)continue;const share=Math.max(0,Math.min(1,exposure/w));partial+=(dateCounts.get(date)||0)*share;exposure-=w;}
   const scale=(observed+prior)/(partial+prior);

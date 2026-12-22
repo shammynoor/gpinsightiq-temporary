@@ -139,7 +139,7 @@ function sharedAxis(series){
  for(const {history,forecast} of series){
   for(const value of history)if(Number.isFinite(value))peak=Math.max(peak,value);
   for(const row of forecast){
-   for(const value of [row?.estimate,row?.low,row?.high])if(Number.isFinite(value))peak=Math.max(peak,value);
+   for(const value of [row?.estimate,row?.low,row?.high,row?.bookingsSoFar?.observed])if(Number.isFinite(value))peak=Math.max(peak,value);
   }
  }
  const target=Math.max(1,peak*1.05/4);
@@ -205,7 +205,7 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
  const previous=root.querySelector('.iq-home-chart-svg');
  if(previous)chartObserver.unobserve(previous);
  root.replaceChildren();
- if(!history.some(Number.isFinite)&&!forecast.some(item=>Number.isFinite(item?.estimate))){
+ if(!history.some(Number.isFinite)&&!forecast.some(item=>Number.isFinite(item?.estimate)||Number.isFinite(item?.bookingsSoFar?.observed))){
   const empty=document.createElement('p');empty.className='iq-home-chart-empty';
   empty.textContent='No booked appointment data for this chart range.';
   root.append(empty);return;
@@ -215,7 +215,7 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
  const hasBand=row=>Number.isFinite(row?.estimate)&&Number.isFinite(row.low)&&Number.isFinite(row.high);
  const averageLabel=average===null?'':' Historical weekly average: '+integer(average)+' bookings.';
  const forecastLabel=section==='acute'?' Forecast values are recommended urgent slots.':'';
- const svg=svgElement('svg',{class:'iq-home-chart-svg',role:'img','aria-label':(section==='acute'?'Acute':'Routine')+' weekly appointments. '+history.length+' complete weeks, this week and four weeks ahead. Shared scale from zero to '+integer(axis.top)+' appointments.'+averageLabel+forecastLabel+(forecast[0]?.nowcast?' This week uses bookings so far.':'')+(forecast.some(hasBand)?' Shading shows the estimated 85% prediction interval.':'')});
+ const svg=svgElement('svg',{class:'iq-home-chart-svg',role:'img','aria-label':(section==='acute'?'Acute':'Routine')+' weekly appointments. '+history.length+' complete weeks, this week and four weeks ahead. Shared scale from zero to '+integer(axis.top)+' appointments.'+averageLabel+forecastLabel+(forecast[0]?.bookingsSoFar?' This week has '+integer(forecast[0].bookingsSoFar.rawObserved)+' bookings so far.':'')+(forecast.some(hasBand)?' Shading shows the estimated 85% prediction interval.':'')});
  const averagePill=average===null?null:document.createElement('span');
  if(averagePill){
   averagePill.className='demand-average-pill';
@@ -243,7 +243,7 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
   svg.append(svgElement('text',{x:left-8,y:y+4,'text-anchor':'end',fill:'#2f526e','font-size':12,'font-family':'Arial, sans-serif'},axisNumber.format(value)));
  }
  const anchorIndex=history.findLastIndex(Number.isFinite);
- const anchor=anchorIndex<0?null:[xpos(anchorIndex),ypos(history[anchorIndex])];
+ const anchor=anchorIndex!==firstForecast-1||anchorIndex<0?null:[xpos(anchorIndex),ypos(history[anchorIndex])];
  drawForecastBand(svg,forecast,hasBand,i=>xpos(firstForecast+i),ypos,colour,spacing,left,right,anchor);
  const divider=xpos(firstForecast);
  svg.append(svgElement('line',{x1:divider,y1:top,x2:divider,y2:bottom,stroke:'#8baec5','stroke-width':1.5,'stroke-dasharray':'4 5'}));
@@ -274,12 +274,11 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
  const historyPoints=history.flatMap((value,i)=>Number.isFinite(value)?[[xpos(i),ypos(value)]]:[]);
  const current=Number.isFinite(forecast[0]?.estimate)?[xpos(firstForecast),ypos(forecast[0].estimate)]:null;
  const lastActual=historyPoints.slice(-1);
- drawTrend(current&&section!=='acute'?historyPoints.concat([current]):historyPoints);
+ drawTrend(historyPoints);
  const future=forecast.slice(1).flatMap((row,i)=>Number.isFinite(row?.estimate)?[[xpos(firstForecast+i+1),ypos(row.estimate)]]:[]);
- if(future.length||section==='acute'&&current){
-  const start=section==='acute'&&current?lastActual.concat([current]):current?[current]:lastActual;
-  drawTrend(start.concat(future),{projection:true});
- }
+ const start=anchor?lastActual:[];
+ if(current)start.push(current);
+ drawTrend(start.concat(future),{projection:true});
  const monthLabel=new Intl.DateTimeFormat('en-GB',{month:'short',timeZone:'UTC'});
  const label=(x,y,text)=>svg.append(svgElement('text',{x,y,'text-anchor':'middle',fill:'#2f526e','font-size':11,'font-family':'Arial, sans-serif'},text));
  const years=new Map();
@@ -311,15 +310,18 @@ function renderChart(section,history,forecast,colour,axis,historyStart,adjustedH
   label((a+b)/2,bottom+45,year);
  }
  forecast.forEach((row,i)=>{
-  if(!Number.isFinite(row.estimate))return;
+  if(!Number.isFinite(row.estimate)&&!row.bookingsSoFar)return;
   const x=xpos(firstForecast+i);
-  const hit=svgElement('rect',{x:x-spacing/2,y:top,width:spacing,height:bottom-top,fill:'transparent'});
+  const actual=row.bookingsSoFar;
+  if(actual)svg.append(svgElement('circle',{class:'iq-home-bookings-so-far',cx:x,cy:ypos(actual.observed),r:4,fill:'#fff',stroke:colour,'stroke-width':1.5}));
+  const leftEdge=Math.max(left,x-spacing/2),rightEdge=Math.min(right,x+spacing/2);
+  const hit=svgElement('rect',{x:leftEdge,y:top,width:rightEdge-leftEdge,height:bottom-top,fill:'transparent'});
   const interval=hasBand(row)?' (85% prediction interval '+integer(row.low)+' to '+integer(row.high)+')':'';
-  const soFar=row.nowcast?' · '+integer(row.nowcast.rawObserved)+' bookings so far · Report: '+row.nowcast.asOfLabel:
-   (i===0?' · Bookings-so-far projection unavailable; ':' · ')+(section==='routine'?'Recent-weighted, non-seasonal forecast; includes weekend bookings':'Urgent forecast');
-  const holidayNote=section==='routine'&&row.holidayAdjusted?' · Estimate and range adjusted for '+row.openWeekdays+' of 5 weekdays open, excluding England and Wales bank holidays; actual opening and holiday demand may differ.':'';
-  const detail=section==='acute'?' recommended slots'+interval+' · Indicative range based on fitted historical variation; holiday demand may differ · Urgent Forecast → Predictions':' predicted'+interval+soFar+holidayNote;
-  hit.append(svgElement('title',{},(i===0?'This week, ':'')+fmtLong(row.weekStart)+': '+integer(row.estimate)+detail));
+  const soFar=actual?' · '+integer(actual.rawObserved)+' bookings so far · Report: '+actual.asOfLabel:'';
+  let detail=Number.isFinite(row.estimate)?integer(row.estimate)+(section==='acute'?' recommended slots':row.nowcast?' projected bookings':' predicted bookings')+interval:'Forecast unavailable';
+  if(section==='routine'&&!row.nowcast&&Number.isFinite(row.estimate))detail+=' · Recent-weighted, non-seasonal forecast; includes weekend bookings';
+  if(section==='routine'&&row.holidayAdjusted)detail+=' · Adjusted for '+row.openWeekdays+' of 5 weekdays open, excluding England and Wales bank holidays. Actual opening and holiday demand may differ.';
+  hit.append(svgElement('title',{},(i===0?'This week, ':'')+fmtLong(row.weekStart)+': '+detail+soFar));
   svg.append(hit);
  });
  };
@@ -693,14 +695,30 @@ function renderCare(section,options,metrics){
   setInsight('routine',3,'Unused capacity',unusedBullets,unusedEmphasis,{routineUnusedGroup:hotspot?topMissed:''});
  }
 }
-function currentCareWeek(care,date,weekStart,slots,adjustCount,holidayWeeks,coverage,firstAppointment){
+function currentCareWeek(care,date,slots,adjustCount,holidayWeeks,holidayDates,coverage,firstAppointment,urgentForecast){
  if(!Number.isFinite(capacityCSVLatestModified))return null;
  const snapshot=new Date(Math.min(Date.now(),capacityCSVLatestModified));
  // Use the entire validated appointment-report history for the current-week
  // booking-pace baseline, not an arbitrary 750-day cutoff.
  const clock=dayView2LondonClock(snapshot);
  const oldest=firstAppointment;
- const included=row=>row.bookedDay>=oldest&&!excludedSlotTypes.has(row.slot)&&careFor(row.slot)===care&&locumMatches(row,'homePage');
+ const acute=care==='acute';
+ const groups=new Set(urgentForecast?.groups);
+ const included=row=>row.bookedDay>=oldest&&!excludedSlotTypes.has(row.slot)&&careFor(row.slot)===care&&
+  (acute?groups.has(capacityUrgencyCategory(row.slot))&&locumMatches(row,'dailyForecastPage')&&[1,2,3,4,5].includes(isoDay(row.bookedDay).getUTCDay()):locumMatches(row,'homePage'));
+ const asOfLabel=snapshot.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'});
+ if(acute){
+  const start=monday(date);
+  if(clock.date<start)return null;
+  let observed=0,rawObserved=0;
+  for(const row of slots){
+   if(row.bookedDay<start||row.bookedDay>clock.date||!included(row))continue;
+   const count=weight(row);
+   rawObserved+=count;
+   observed+=adjustCount(row.bookedDay,count);
+  }
+  return {observed,rawObserved,asOfLabel};
+ }
  const daily=new Map(),timed=[];
  for(const row of slots){
   if(!included(row))continue;
@@ -714,15 +732,10 @@ function currentCareWeek(care,date,weekStart,slots,adjustCount,holidayWeeks,cove
   if(!included(row))continue;
   timed.push({date:row.bookedDay,minute:row.minute,count:adjustCount(row.bookedDay,weight(row))});
  }
- const excludedPeriods=new Set(holidayWeeks);
- for(let year=Number(oldest.slice(0,4));year<=Number(weekStart.slice(0,4));year++){
-  for(const holiday of englandWalesBankHolidays(year))excludedPeriods.add(monday(holiday));
- }
  const projection=GPCorrectness.currentPeriodNowcast({
-  mode:'week',currentDate:date,clock,daily:[...daily.values()],timed,coverage,excludedPeriods:[...excludedPeriods],predictionCoverage:.85
+  mode:'week',currentDate:date,clock,daily:[...daily.values()],timed,coverage,excludedPeriods:[...holidayWeeks],closedDates:holidayDates,predictionCoverage:.85
  });
- if(projection.error)return null;
- const asOfLabel=snapshot.toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'});
+ if(!Number.isFinite(projection.rawObserved))return null;
  return {...projection,asOfLabel};
 }
 let rendering=false;
@@ -768,7 +781,7 @@ function update(){
   if(historyStart>latestCompleteWeek)throw Error('No complete appointment weeks available.');
   const historyWeeks=Math.round((isoDay(latestCompleteWeek)-isoDay(historyStart))/604800000)+1;
   const holidayWeeks=new Set(),holidayDates=new Set();
-  const urgentForecast=window.getHomeUrgentForecast?.();
+  const urgentForecast=window.getHomeUrgentForecast?.({allRows:true});
   const lastForecastWeek=shift(presentMonday,4*7);
   for(let year=Number(historyStart.slice(0,4));year<=Number(shift(lastForecastWeek,6).slice(0,4));year++){
    for(const holiday of englandWalesBankHolidays(year)){holidayWeeks.add(monday(holiday));holidayDates.add(holiday);}
@@ -823,11 +836,13 @@ function update(){
      const range=GPCorrectness.routineForecastForOpenWeekdays(predictor?.range?.(Math.max(1,i)),weekStart,holidayDates);
      return {...range,weekStart};
     });
-    const nowcast=holidayWeeks.has(presentMonday)?null:currentCareWeek(care,date,presentMonday,slots,adjustCount,holidayWeeks,coverage,firstAppointment);
-    if(nowcast){
-     const fullWeek=predictor?.range?.(1);
-     const bounds=GPCorrectness.currentWeekForecastBounds(nowcast,fullWeek);
-     projection[0]={weekStart:presentMonday,estimate:nowcast.estimate,...bounds,nowcast};
+   }
+   const current=currentCareWeek(care,date,slots,acute?(urgentForecast?.adjust||adjustCount):adjustCount,holidayWeeks,holidayDates,coverage,firstAppointment,urgentForecast);
+   if(current){
+    projection[0].bookingsSoFar=current;
+    if(!acute&&!current.error){
+     const bounds=GPCorrectness.currentWeekForecastBounds(current,projection[0]);
+     Object.assign(projection[0],{estimate:current.estimate,...bounds,nowcast:current});
     }
    }
    series.push({care,history,adjustedHistory,forecast:projection,forecastIssue,peakForecast,groups:groupNames[care],bookingMap:weekCounts});

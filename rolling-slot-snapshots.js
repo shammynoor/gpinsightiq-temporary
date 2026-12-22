@@ -38,27 +38,36 @@ function reconcile(entries){
   const date=new Date(from+'T12:00:00Z');
   if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==from)throw Error('A weekly snapshot has an invalid start date.');
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(at)).map(p=>[p.type,p.value]));
-  const reportDay=new Date(parts.year+'-'+parts.month+'-'+parts.day+'T12:00:00Z');reportDay.setUTCDate(reportDay.getUTCDate()-7);
-  if(e.contribution.snapshotType==='rolling-weekly'&&reportDay.toISOString().slice(0,10)!==from)throw Error('A weekly snapshot has inconsistent coverage dates.');
-  if(e.contribution.snapshotType==='rolling-complete'&&new Date(from+'T12:00:00Z')>new Date(at))throw Error('A snapshot has a start date after its report date.');
-  return {from,at,key:e.key};
+  const reportDay=parts.year+'-'+parts.month+'-'+parts.day;
+  if(e.contribution.snapshotType==='rolling-weekly'){
+   const expected=new Date(reportDay+'T12:00:00Z');expected.setUTCDate(expected.getUTCDate()-7);
+   if(expected.toISOString().slice(0,10)!==from)throw Error('A weekly snapshot has inconsistent coverage dates.');
+   return {from,end:null,at,key:e.key};
+  }
+  if(from>reportDay)throw Error('A snapshot has a start date after its report date.');
+  let end='';
+  for(const key of e.contribution.maps[1].keys()){
+   const date=JSON.parse(key)[0];if(date>end)end=date;
+  }
+  if(end<from)throw Error('A snapshot contains no appointments in its date range.');
+  return {from,end,at,key:e.key};
  });
  return entries.map(entry=>{
   const c=entry.contribution;if(c?.kind!=='slot'||!snapshots.length)return entry;
   const at=Date.parse(c.reconciliationAt||entry.clinicalAt);
   if(c.reconciliationAt&&(!Number.isFinite(Date.parse(entry.clinicalAt))||at>Date.parse(entry.clinicalAt)))throw Error('A Slot Report has an invalid historical ordering date; existing reports have not been changed.');
   if(!Number.isFinite(at))throw Error('A Slot Report is missing its report date; overlap cannot be resolved safely.');
-  const later=snapshots.filter(s=>s.key!==entry.key&&s.at>at).sort((a,b)=>a.from.localeCompare(b.from));
+  const later=snapshots.filter(s=>s.key!==entry.key&&s.at>at);
   if(!later.length)return entry;
-  const cutoff=later[0].from;
+  const keepDate=date=>!later.some(({from,end})=>date>=from&&(!end||date<=end));
   if(!Array.isArray(c.maps)||c.maps.length!==8||!c.maps.every(isMap))throw Error('A saved Slot Report cannot be reconciled safely.');
-  let overlaps=false;for(const key of c.maps[1].keys())if(JSON.parse(key)[0]>=cutoff){overlaps=true;break}
+  let overlaps=false;for(const key of c.maps[1].keys())if(!keepDate(JSON.parse(key)[0])){overlaps=true;break}
   if(!overlaps)return entry;
   const check=rebuild(c,()=>true);
   if(c.maps[3].size||![0,2,5].every(i=>equalCounts(c.maps[i],check[i])))throw Error('A saved Slot Report lacks the date detail needed to reconcile overlap safely. Existing reports have not been changed.');
-  const maps=rebuild(c,date=>date<cutoff);
+  const maps=rebuild(c,keepDate);
   const valid=[...maps[0].values()].reduce((a,b)=>a+b,0);
-  return {...entry,contribution:{...c,maps,valid,skipped:0}};
+  return {...entry,contribution:{...c,maps,valid,skipped:0,coverageGaps:later}};
  });
 }
 function validateHistoricalReplacement(original,replacement){
@@ -98,7 +107,8 @@ function validateNewFullReport(report,entries){
   const c=entry.contribution;if(c?.kind!=='slot')continue;
   if(!isMap(c.maps?.[1]))throw Error('An existing report cannot be checked safely. No data was changed.');
   // A weekly snapshot is complete from its start, including removed slots.
-  if(['rolling-weekly','rolling-complete'].includes(c.snapshotType)&&(!/^\d{4}-\d{2}-\d{2}$/.test(c.snapshotFrom||'')||last>=c.snapshotFrom))throw Error('This full report overlaps the coverage of a saved weekly snapshot. No data was changed.');
+  if(c.snapshotType==='rolling-weekly'&&(!/^\d{4}-\d{2}-\d{2}$/.test(c.snapshotFrom||'')||last>=c.snapshotFrom))throw Error('This full report overlaps the coverage of a saved weekly snapshot. No data was changed.');
+  if(c.snapshotType==='rolling-complete'&&last>=c.snapshotFrom&&[...c.maps[1].keys()].some(key=>JSON.parse(key)[0]>=first))throw Error('This full report overlaps the coverage of a saved weekly snapshot. No data was changed.');
   for(const key of c.maps[1].keys())if(dates.has(JSON.parse(key)[0]))throw Error('This full report overlaps an existing Slot Report. No data was changed.');
  }
  return {first,last};

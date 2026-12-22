@@ -39,3 +39,23 @@ test('routine forecast scales Christmas weeks by weekdays excluding bank holiday
  assert.equal(routineForecastForOpenWeekdays(null,'2026-12-21',holidays),null);
  assert.equal(routineForecastForOpenWeekdays({...range,low:null,high:null},'2026-12-21',holidays).low,null);
 });
+
+test('current Christmas week keeps observed bookings and projects only its open days',()=>{
+ const {currentPeriodNowcast}=require('../data-correctness.js');
+ const currentDate='2026-12-22',weekStart='2026-12-21',daily=[];
+ for(let day='2026-09-21';day<weekStart;day=shift(day,1)){
+  if(new Date(day+'T12:00:00Z').getUTCDay()%6!==0)daily.push({date:day,count:20});
+ }
+ daily.push({date:weekStart,count:20},{date:currentDate,count:10});
+ const coverage=[{start:'2026-09-21',end:'2027-01-03',asOf:currentDate}];
+ const args={currentDate,clock:{date:currentDate,minute:720},daily,coverage};
+ const regular=currentPeriodNowcast(args);
+ const christmas=currentPeriodNowcast({...args,closedDates:['2026-12-25']});
+ assert.equal(christmas.rawObserved,30);
+ assert.equal(regular.estimate,100);
+ assert.equal(christmas.estimate,80);
+ assert.ok(christmas.low>=christmas.observed&&christmas.high>christmas.estimate);
+ const limited=currentPeriodNowcast({...args,coverage:[]});
+ assert.match(limited.error,/coverage/);
+ assert.equal(limited.rawObserved,30);
+});
