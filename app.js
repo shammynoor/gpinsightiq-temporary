@@ -6212,12 +6212,35 @@ async function replaceExistingCSV(file){
   let existing=iqSources.find(row=>row.kind===kind&&row.source_name.toLowerCase()===file.name.toLowerCase());
   let sourceName=existing?.source_name||file.name;
   const hasSlotHistory=iqSources.some(row=>row.kind==='slot');
+  let overlapBeforeWeeklyWindow=false;
+  if(kind==='slot'&&hasSlotHistory){
+   const slotEntries=[];
+   for(const source of iqSources.filter(row=>row.kind==='slot')){
+    let entry=iqContributions.get(source.source_key);
+    if(!entry||entry.revision!==source.revision)entry={revision:source.revision,value:await iqBridge.read(source.source_key)};
+    slotEntries.push({key:source.source_key,clinicalAt:source.clinical_at,contribution:entry.value});
+    if(GPRollingSlots.identicalSlotContributions(contribution,entry.value)){
+     if(namedClinicians.length)await iqBridge.importNamedClinicians(namedClinicians);
+     const message='This Slot Report is already saved. Duplicate data was ignored.';
+     iqUploadStatus.textContent=message;csvDropStatus(message,false,false);return;
+    }
+   }
+   if(!existing){
+    const from=GPCorrectness.shift(GPCorrectness.londonDate(clinical),-7);
+    if([...contribution.maps[1].keys()].some(key=>JSON.parse(key)[0]<from)){
+     try{GPRollingSlots.validateNewFullReport(contribution,slotEntries)}catch(error){
+      if(!/overlaps/.test(error.message))throw error;
+      overlapBeforeWeeklyWindow=true;
+     }
+    }
+   }
+  }
   let reportClinicalAt=clinical.toISOString();
   let historicalReplacement=null;
   if(kind==='slot'&&existing){
    let entry=iqContributions.get(existing.source_key);
    if(!entry||entry.revision!==existing.revision)entry={revision:existing.revision,value:await iqBridge.read(existing.source_key)};
-   if(entry.value.snapshotType!=='rolling-weekly')historicalReplacement=entry.value;
+   if(!['rolling-weekly','rolling-complete'].includes(entry.value.snapshotType))historicalReplacement=entry.value;
   }
   if(historicalReplacement){
    const bounds=GPRollingSlots.validateHistoricalReplacement(historicalReplacement,contribution);
@@ -6235,7 +6258,7 @@ async function replaceExistingCSV(file){
    const effectiveEntries=GPRollingSlots.reconcile(entries);
    GPRollingSlots.validateReplacementExtension(effectiveEntries,existing.source_key,bounds);
    if(!confirm('Replace the historical report '+existing.source_name+'? The saved report covers '+bounds.first+' to '+bounds.last+'; the new file covers '+bounds.newFirst+' to '+bounds.newLast+'. Confirm that the new file is a complete replacement. Existing records in this report will be replaced; later weekly snapshots remain authoritative where they overlap.'))return;
-  }else if(kind==='slot'&&hasSlotHistory&&!existing&&[...contribution.maps[1].keys()].some(key=>JSON.parse(key)[0]<GPCorrectness.shift(GPCorrectness.londonDate(clinical),-7))){
+  }else if(kind==='slot'&&hasSlotHistory&&!existing&&!overlapBeforeWeeklyWindow&&[...contribution.maps[1].keys()].some(key=>JSON.parse(key)[0]<GPCorrectness.shift(GPCorrectness.londonDate(clinical),-7))){
    const entries=[];
    for(const source of iqSources.filter(row=>row.kind==='slot')){
     let entry=iqContributions.get(source.source_key);
@@ -6245,15 +6268,16 @@ async function replaceExistingCSV(file){
    const bounds=GPRollingSlots.validateNewFullReport(contribution,entries);
    if(!confirm('Add this complete Slot Report for '+bounds.first+' to '+bounds.last+'? It includes historical appointments and does not overlap any saved Slot Report. Confirm that it contains all appointments for this period.'))return;
   }else if(kind==='slot'&&hasSlotHistory){
-   const reportDate=GPCorrectness.londonDate(clinical),from=GPCorrectness.shift(reportDate,-7);
+   const reportDate=GPCorrectness.londonDate(clinical);
    const dates=[...contribution.maps[1].keys()].map(key=>JSON.parse(key)[0]).sort();
+   const from=overlapBeforeWeeklyWindow?dates[0]:GPCorrectness.shift(reportDate,-7);
    if(dates[0]<from)throw Error('This file contains appointments before '+from+'. A weekly snapshot must contain only appointments from seven days before its report date onwards. Check the file date or choose the correct report.');
    const latest=iqSources.filter(row=>row.kind==='slot').map(row=>Date.parse(row.clinical_at)).filter(Number.isFinite).reduce((a,b)=>Math.max(a,b),0);
    if(clinical.getTime()<=latest){
     if(namedClinicians.length){await iqBridge.importNamedClinicians(namedClinicians);iqUploadStatus.textContent='Clinician names added to Users. This report was already saved or is older, so report data was not changed.';csvDropStatus(iqUploadStatus.textContent,false,false);return;}
     throw Error('This report is not newer than the latest saved Slot Report. Existing reports are unchanged.');
    }
-   contribution.snapshotType='rolling-weekly';contribution.snapshotFrom=from;
+   contribution.snapshotType=overlapBeforeWeeklyWindow?'rolling-complete':'rolling-weekly';contribution.snapshotFrom=from;
    sourceName='Weekly Slot Report '+clinical.toISOString();existing=null;
    const entries=[];
    for(const source of iqSources){

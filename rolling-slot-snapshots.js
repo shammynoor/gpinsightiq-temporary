@@ -32,14 +32,15 @@ function rebuild(contribution,keep){
  return maps;
 }
 function reconcile(entries){
- const snapshots=entries.filter(e=>e.contribution?.kind==='slot'&&e.contribution.snapshotType==='rolling-weekly').map(e=>{
+ const snapshots=entries.filter(e=>e.contribution?.kind==='slot'&&['rolling-weekly','rolling-complete'].includes(e.contribution.snapshotType)).map(e=>{
   const from=e.contribution.snapshotFrom,at=Date.parse(e.clinicalAt);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from||'')||!Number.isFinite(at))throw Error('A weekly snapshot has an invalid date; existing reports have not been changed.');
   const date=new Date(from+'T12:00:00Z');
   if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==from)throw Error('A weekly snapshot has an invalid start date.');
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(at)).map(p=>[p.type,p.value]));
   const reportDay=new Date(parts.year+'-'+parts.month+'-'+parts.day+'T12:00:00Z');reportDay.setUTCDate(reportDay.getUTCDate()-7);
-  if(reportDay.toISOString().slice(0,10)!==from)throw Error('A weekly snapshot has inconsistent coverage dates.');
+  if(e.contribution.snapshotType==='rolling-weekly'&&reportDay.toISOString().slice(0,10)!==from)throw Error('A weekly snapshot has inconsistent coverage dates.');
+  if(e.contribution.snapshotType==='rolling-complete'&&new Date(from+'T12:00:00Z')>new Date(at))throw Error('A snapshot has a start date after its report date.');
   return {from,at,key:e.key};
  });
  return entries.map(entry=>{
@@ -61,7 +62,7 @@ function reconcile(entries){
  });
 }
 function validateHistoricalReplacement(original,replacement){
- if(original?.kind!=='slot'||original.snapshotType==='rolling-weekly')throw Error('Only an existing historical Slot Report can be replaced this way.');
+ if(original?.kind!=='slot'||['rolling-weekly','rolling-complete'].includes(original.snapshotType))throw Error('Only an existing historical Slot Report can be replaced this way.');
  if(replacement?.kind!=='slot'||!isMap(original.maps?.[1])||!isMap(replacement.maps?.[1]))throw Error('The report cannot be checked safely.');
  const bounds=c=>{let first='',last='';for(const key of c.maps[1].keys()){const date=JSON.parse(key)[0];if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('The report has an invalid appointment date.');if(!first||date<first)first=date;if(date>last)last=date;}return [first,last]};
  const [first,last]=bounds(original),[newFirst,newLast]=bounds(replacement);
@@ -80,6 +81,14 @@ function validateReplacementExtension(entries,replacementKey,bounds){
   for(const key of entry.contribution.maps[1].keys())if(extended.has(JSON.parse(key)[0]))throw Error('The extended date range overlaps another saved Slot Report. Existing reports are unchanged.');
  }
 }
+function identicalSlotContributions(a,b){
+ if(a?.kind!=='slot'||b?.kind!=='slot'||!Array.isArray(a.maps)||!Array.isArray(b.maps)||a.maps.length!==8||b.maps.length!==8)return false;
+ for(let i=0;i<8;i++){
+  const left=a.maps[i],right=b.maps[i];if(!isMap(left)||!isMap(right)||left.size!==right.size)return false;
+  for(const [key,value] of left){if(!right.has(key)||JSON.stringify(value)!==JSON.stringify(right.get(key)))return false;}
+ }
+ return JSON.stringify(a.dna??null)===JSON.stringify(b.dna??null)&&JSON.stringify(a.sessionCategories??null)===JSON.stringify(b.sessionCategories??null);
+}
 function validateNewFullReport(report,entries){
  if(report?.kind!=='slot'||!isMap(report.maps?.[1]))throw Error('The report cannot be checked safely.');
  const dates=new Set([...report.maps[1].keys()].map(key=>JSON.parse(key)[0]));
@@ -89,10 +98,10 @@ function validateNewFullReport(report,entries){
   const c=entry.contribution;if(c?.kind!=='slot')continue;
   if(!isMap(c.maps?.[1]))throw Error('An existing report cannot be checked safely. No data was changed.');
   // A weekly snapshot is complete from its start, including removed slots.
-  if(c.snapshotType==='rolling-weekly'&&(!/^\d{4}-\d{2}-\d{2}$/.test(c.snapshotFrom||'')||last>=c.snapshotFrom))throw Error('This full report overlaps the coverage of a saved weekly snapshot. No data was changed.');
+  if(['rolling-weekly','rolling-complete'].includes(c.snapshotType)&&(!/^\d{4}-\d{2}-\d{2}$/.test(c.snapshotFrom||'')||last>=c.snapshotFrom))throw Error('This full report overlaps the coverage of a saved weekly snapshot. No data was changed.');
   for(const key of c.maps[1].keys())if(dates.has(JSON.parse(key)[0]))throw Error('This full report overlaps an existing Slot Report. No data was changed.');
  }
  return {first,last};
 }
-const api={reconcile,validateHistoricalReplacement,validateReplacementExtension,validateNewFullReport};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GPRollingSlots=api;
+const api={reconcile,validateHistoricalReplacement,validateReplacementExtension,validateNewFullReport,identicalSlotContributions};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GPRollingSlots=api;
 })(typeof window!=='undefined'?window:globalThis);
